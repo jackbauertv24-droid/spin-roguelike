@@ -1,0 +1,3 @@
+{ "id": "T24", "title": "CI-gate end-to-end check (scripted, no LLM)", "agent": "shell", "role": "infra", "fallback": null,
+  "allowed": ["reports/T24-ci-gate.md"], "deliverables": ["reports/T24-ci-gate.md"], "gates": ["result-json", "ci"],
+  "command": "printf '# T24 — CI gate check\\n\\nScripted task proving the pipeline pushes the task branch, waits for GitHub Actions (build, unit tests, smoke, play test, pipeline self-test) and merges only on success.\\n' > reports/T24-ci-gate.md; mkdir -p scratch; printf '{\"status\":\"done\",\"summary\":\"CI gate check\",\"claims\":[]}' > scratch/result.json" }

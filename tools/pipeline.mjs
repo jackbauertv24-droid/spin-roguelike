@@ -141,6 +141,23 @@ function recordSession(spec, role, runDir, resumed) {
   return id;
 }
 
+// CI gate: the task branch is committed and pushed; GitHub Actions builds and tests it (no deploy); we wait for the result.
+async function ciGate(spec, wt, branch) {
+  if (process.env.PIPE_CI === '0') return { pass: true, digest: 'ci skipped (PIPE_CI=0)' };
+  sh(`git add -A -- ${spec.allowed.map(a => `':(glob)${a}'`).join(' ')}`, wt);
+  try { sh(`git commit -q -m ${JSON.stringify(`${spec.id} (${spec.agent}, ${spec.role}): ${spec.title || ''} [ci candidate]`)}`, wt); } catch {}
+  const sha = sh('git rev-parse HEAD', wt); sh(`git push -q -f origin ${branch}`, wt);
+  const deadline = Date.now() + 40 * 60000; let run = null;
+  while (Date.now() < deadline) {
+    try { run = JSON.parse(sh(`gh run list --commit ${sha} --json databaseId,status,conclusion -L 1`))[0]; } catch { run = null; }
+    if (run?.status === 'completed') break; await sleep(Math.max(POLL, 20000));
+  }
+  if (run?.status !== 'completed') return { pass: false, digest: `${spec.id} CI timeout for ${sha.slice(0, 7)}` };
+  if (run.conclusion === 'success') return { pass: true, digest: `CI ✓ ${sha.slice(0, 7)} run ${run.databaseId}` };
+  let tail = ''; try { tail = sh(`gh run view ${run.databaseId} --log-failed`).split('\n').slice(-40).map(l => l.replace(/^[^\t]*\t[^\t]*\t\S+ /, '')).join('\n'); } catch {}
+  return { pass: false, digest: `${spec.id} CI ✗ ${run.conclusion} run ${run.databaseId}`, detail: tail };
+}
+
 let mergeLock = Promise.resolve();
 const merge = fn => (mergeLock = mergeLock.then(fn, fn));
 
@@ -194,12 +211,22 @@ async function runTask(id) {
       await runAgent(spec, wt, runDir, `The automatic gates FAILED for your task:\n${v.digest}\nFix exactly these problems in ${wt} (see scratch/verify.json for details), keep everything else, then update scratch/result.json.`, /^shell/.test(spec.agent) ? sid : sid);
       recordSession(spec, role, runDir, true); v = verify(spec, wt, runDir); }
     if (!v.pass) { setState(id, { status: 'escalated' }); log(`${id} ESCALATE ${v.digest}`); return; }
+    if ((spec.gates || []).includes('ci')) {
+      log(`${id} CI-WAIT local gates passed; waiting for GitHub Actions on ${branch}`);
+      let c = await ciGate(spec, wt, branch);
+      if (!c.pass && sid) { log(`${id} RETRY ${c.digest}`);
+        fs.writeFileSync(path.join(wt, 'scratch/ci-failure.txt'), c.detail || c.digest);
+        await runAgent(spec, wt, runDir, `GitHub Actions FAILED on your task branch (${c.digest}). The failing log tail is in scratch/ci-failure.txt. Fix the cause in ${wt}, keep everything else, update scratch/result.json.`, /^shell/.test(spec.agent) ? sid : sid);
+        recordSession(spec, role, runDir, true); v = verify(spec, wt, runDir); c = v.pass ? await ciGate(spec, wt, branch) : c; }
+      if (!v.pass || !c.pass) { setState(id, { status: 'escalated' }); log(`${id} ESCALATE ${v.pass ? c.digest : v.digest}`); return; }
+      v.digest += ' · ' + c.digest;
+    }
     await merge(() => {
       sh(`git add -A -- ${spec.allowed.map(a => `':(glob)${a}'`).join(' ')}`, wt);
       const summary = rd(path.join(wt, 'scratch/result.json'), {}).summary || '';
       sh(`git commit -q --allow-empty -m ${JSON.stringify(`${id} (${spec.agent}, ${spec.role}): ${spec.title || ''}\n\n${summary}\n\nGates: ${v.digest}\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`)}`, wt);
       sh(`git merge -q --no-ff ${branch} -m ${JSON.stringify(`Merge ${id}: ${spec.title || ''} (pipeline, gates passed)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`)}`);
-      sh('git push -q'); sh(`git worktree remove --force ${wt}`); sh(`git branch -q -d ${branch}`);
+      sh('git push -q'); sh(`git worktree remove --force ${wt}`); sh(`git branch -q -D ${branch}`); try { sh(`git push -q origin --delete ${branch}`); } catch {}
     });
     setState(id, { status: 'merged' }); log(`${id} MERGED ${v.digest}`);
     if (spec.qa) { const next = await merge(() => qaFollowUp(spec)); if (next?.length) await Promise.all(next.map(n => runTask(n))); }

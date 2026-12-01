@@ -3,7 +3,7 @@
 # Builds a throwaway PIPE_HOME with a bare "remote", runs scenarios, checks the digest. Exit 0 = all pass.
 set -u
 SRC=$(cd "$(dirname "$0")/.." && pwd)
-T=$(mktemp -d -t pipeline-test.XXXXXX); trap '[ "${KEEP:-}" ] || rm -rf "$T"' EXIT; export PIPE_HOME=$T PIPE_POLL_MS=500 SESSION_TOKEN_CAP=1000
+T=$(mktemp -d -t pipeline-test.XXXXXX); trap '[ "${KEEP:-}" ] || rm -rf "$T"' EXIT; export PIPE_HOME=$T PIPE_POLL_MS=500 SESSION_TOKEN_CAP=1000 PIPE_CI=0
 git init -q --bare "$T/remote.git"; git clone -q "$T/remote.git" "$T/repo" 2>/dev/null
 cd "$T/repo" && git config user.email t@t && git config user.name t && mkdir -p tools tasks reports && cp "$SRC/tools/verify.mjs" "$SRC/tools/pipeline.mjs" tools/
 echo "# test" > README.md && touch reports/.keep && git add -A && git commit -q -m init && git branch -M main && git push -q -u origin main

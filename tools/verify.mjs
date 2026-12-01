@@ -41,7 +41,7 @@ gate('public-content', () => { const pats = [/\/config\//, /\/tmp\/[A-Za-z]/, /\
   return { pass: !hits.length, detail: hits.length ? 'host/secret pattern at ' + hits.slice(0, 6).join(', ') : 'clean' }; });
 
 // Type-specific gates.
-for (const g of spec.gates || []) {
+for (const g of (spec.gates || []).filter(g => g !== 'ci')) { // 'ci' is enforced by the pipeline after local gates
   if (g === 'godot-tests') gate('godot-tests', () => {
     const bin = process.env.GODOT_BIN; if (!bin) return { pass: false, detail: 'GODOT_BIN not set (CI runs this gate)' };
     spawnSync(bin, ['--headless', '--import'], { cwd: path.join(wt, 'game'), timeout: 300000 });
