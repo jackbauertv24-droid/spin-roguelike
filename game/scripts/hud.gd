@@ -14,6 +14,9 @@ const REFORGE := -3
 const SOCKET_TARGET := 10
 
 var wave_label: Label
+var boss_label: Label
+var boss_bar: ProgressBar
+var draft_title: Label
 var timer_label: Label
 var score_label: Label
 var speed_label: Label
@@ -49,6 +52,17 @@ func configure(stamp: String, art: Art) -> void:
 	wave_label = label(self, "", T.WAVE_LABEL, 27)
 	timer_label = label(self, "", T.TIMER_LABEL, T.TIMER_FONT, HORIZONTAL_ALIGNMENT_CENTER)
 	score_label = label(self, "", T.SCORE_LABEL, 24, HORIZONTAL_ALIGNMENT_RIGHT)
+	boss_label = label(self, "", Rect2(190, 20, 340, 28), 20, HORIZONTAL_ALIGNMENT_CENTER)
+	boss_label.modulate = GOLD
+	boss_bar = ProgressBar.new()
+	boss_bar.position = Vector2(200, 52)
+	boss_bar.size = Vector2(320, 16)
+	boss_bar.max_value = 1.0
+	boss_bar.show_percentage = false
+	boss_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	boss_bar.add_theme_stylebox_override("background", style(Color("#2b2230"), GOLD, 4, 1))
+	boss_bar.add_theme_stylebox_override("fill", style(Color("#e0343e"), GOLD, 4, 1))
+	add_child(boss_bar)
 	speed_label = label(self, "", T.RPM_LABEL, 34, HORIZONTAL_ALIGNMENT_CENTER)
 	label(self, "RPM", T.RPM_UNIT_LABEL, 20, HORIZONTAL_ALIGNMENT_CENTER)
 	overdrive_label = label(self, "OVERDRIVE!", T.OVERDRIVE_LABEL, 30, HORIZONTAL_ALIGNMENT_CENTER)
@@ -60,7 +74,7 @@ func configure(stamp: String, art: Art) -> void:
 	version.modulate.a = T.STAMP_ALPHA
 
 	draft = overlay()
-	label(draft, "BOLT A RIM WEAPON", T.DRAFT_TITLE, 42, HORIZONTAL_ALIGNMENT_CENTER)
+	draft_title = label(draft, "", T.DRAFT_TITLE, 34, HORIZONTAL_ALIGNMENT_CENTER)
 	art.sprite(draft, Art.CORE, 0, T.BLUEPRINT_CENTER, T.CORE_SIZE)
 	draft_sockets = make_slots(draft, T.BLUEPRINT_CENTER)
 	gyro = label(draft, "", T.GYRO_LABEL, 23, HORIZONTAL_ALIGNMENT_CENTER)
@@ -79,8 +93,8 @@ func configure(stamp: String, art: Art) -> void:
 	reforge_button = button(draft, "REFORGE (-300 RPM)", T.REFORGE_RECT)
 
 	end_screen = overlay()
-	end_title = label(end_screen, "", T.END_TITLE, 58, HORIZONTAL_ALIGNMENT_CENTER)
-	end_stats = label(end_screen, "", T.END_STATS, 31, HORIZONTAL_ALIGNMENT_CENTER)
+	end_title = label(end_screen, "", T.END_TITLE, 50, HORIZONTAL_ALIGNMENT_CENTER)
+	end_stats = label(end_screen, "", T.END_STATS, 25, HORIZONTAL_ALIGNMENT_CENTER)
 	end_icons = Control.new()
 	end_icons.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	end_screen.add_child(end_icons)
@@ -97,8 +111,8 @@ func reset() -> void:
 		icon.queue_free()
 
 func sync(sim: Sim, dt: float, guard: float, art: Art) -> void:
-	var remaining := maxi(0, T.WAVE_COUNT * T.WAVE_TIME - int(sim.ticks / float(T.HZ)))
-	wave_label.text = "WAVE %d/%d" % [sim.wave + 1, T.WAVE_COUNT]
+	var remaining := maxi(0, T.WAVE_TIME - int(sim.stage_ticks / float(T.HZ)))
+	wave_label.text = "%s %d/%d" % ["BOSS" if sim.boss_active else "BOWL", sim.wave + 1, T.WAVE_COUNT]
 	timer_label.text = clock_text(remaining)
 	timer_label.modulate = Color.WHITE
 	if remaining < T.URGENT_TIME:
@@ -119,15 +133,30 @@ func sync(sim: Sim, dt: float, guard: float, art: Art) -> void:
 			or last_socket != sim.target_socket or last_reforge != sim.draft_rerolled):
 		update_draft(sim, art)
 	draft.visible = sim.phase == T.Phase.DRAFT
-	wave_label.visible = not draft.visible
-	timer_label.visible = not draft.visible
-	score_label.visible = not draft.visible
+	var show_top := not draft.visible and sim.phase != T.Phase.END
+	wave_label.visible = show_top
+	timer_label.visible = show_top and not sim.boss_active
+	score_label.visible = show_top
+	boss_label.visible = show_top and sim.boss_active
+	boss_bar.visible = boss_label.visible
+	if boss_label.visible:
+		var bosses := sim.live_bosses()
+		var hp := 0.0
+		var suffix := ""
+		for boss in bosses:
+			hp += boss.hp
+			if boss.kind == T.Enemy.GOLIATH and not boss.ring_armed():
+				suffix = "  [EXPOSED]"
+			elif boss.unbound:
+				suffix = "  [UNBOUND]"
+		boss_label.text = T.BOSS_NAMES[sim.wave] + suffix
+		boss_bar.value = hp / T.BOSS_HP[sim.wave]
 	if sim.phase == T.Phase.END and not end_screen.visible:
 		end_screen.show()
-		end_title.text = "BOWL CLEARED!" if sim.won else "TOPPLED!"
+		end_title.text = "GAUNTLET CLEARED!" if sim.won else "TOPPLED!"
 		end_title.modulate = GOLD if sim.won else RED
-		end_stats.text = "TIME  %s\nPEAK RPM  %d\nKILLS  %d\nPARRIES  %d" % [
-			clock_text(T.WAVE_COUNT * T.WAVE_TIME - remaining), roundi(sim.peak), sim.kills, sim.parries]
+		end_stats.text = "BOSSES  %d/3\nTIME  %s\nPEAK RPM  %d\nKILLS  %d\nPARRIES  %d" % [
+			sim.bosses_slain, clock_text(int(sim.sim_time)), roundi(sim.peak), sim.kills, sim.parries]
 		art.sprite(end_icons, Art.CORE, 0, T.END_BLUEPRINT_CENTER, T.CORE_SIZE)
 		update_slots(make_slots(end_icons, T.END_BLUEPRINT_CENTER), sim, art, -1)
 	restart.disabled = guard > 0.0
@@ -223,6 +252,7 @@ static func style(fill: Color, edge: Color, radius: int, width: int) -> StyleBox
 	return box
 
 func update_draft(sim: Sim, art: Art) -> void:
+	draft_title.text = "BOSS SLAIN - FORGE & DESCEND" if sim.post_boss_draft else "BOLT A RIM WEAPON"
 	last_hand = sim.draft_hand.duplicate()
 	last_socket = sim.target_socket
 	last_reforge = sim.draft_rerolled
@@ -244,12 +274,12 @@ func update_draft(sim: Sim, art: Art) -> void:
 		card.stat.text = T.WEAPON_STATS[kind]
 		card.mass.text = "%.1f MASS" % Sim.socket_mass(kind, 2 if owned else 1)
 		if imbalance <= T.GYRO_LIMIT + 1e-6 and occupied >= 2:
-			card.mass.text += "  ·  GYRO"
+			card.mass.text += "  |  GYRO"
 		elif imbalance > T.IMBALANCE_BASE:
-			card.mass.text += "  ·  WHIP"
+			card.mass.text += "  |  WHIP"
 		card.partner.text = "Alloy: + " + T.WEAPON_NAMES[Sim.partner(kind)]
-		card.badge.text = ("FUSE TO TIER II" if owned else
-			("ALLOY: " + T.ALLOY_NAMES[alloy].to_upper() if alloy >= 0 else ""))
+		card.badge.text = ("* FUSE -> TIER II" if owned else
+			("+ " + T.ALLOY_NAMES[alloy].to_upper() if alloy >= 0 else ""))
 		card.badge.visible = not card.badge.text.is_empty()
 
 static func socket_center(center: Vector2, slot: int) -> Vector2:

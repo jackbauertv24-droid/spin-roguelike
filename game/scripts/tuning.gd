@@ -1,13 +1,14 @@
 extends RefCounted
 
-enum Enemy { POT, SAW }
+enum Enemy { POT, SAW, SKULL, REGENT, GOLIATH, GEMINI }
+enum Hazard { PILLAR, OIL, MAGNET, VENT }
 enum Weapon { SCYTHE, CLEAVER, TESLA, ANCHOR, HOOK, BUCKLER, FROST, CENSER, INFERNO, CHAKRAM, MORTAR, DYNAMO }
 enum Phase { PLAY, DRAFT, TOPPLING, END }
 
 const VIEW := Vector2(720, 1280)
 const HZ := 60
 const SUBSTEPS := 4
-const WAVE_TIME := 30
+const WAVE_TIME := 24
 const WAVE_COUNT := 3
 const CENTER := Vector2(360, 600)
 const BOWL_RADIUS := 296.0
@@ -16,9 +17,9 @@ const START_RPM := 3500.0
 const MAX_RPM := 15000.0
 const DANGER_RPM := 1500.0
 const OVERDRIVE_RPM := 10000.0
-const DRAIN := [145.0, 240.0, 380.0]
+const DRAIN := [135.0, 220.0, 320.0]
 const OVERDRIVE_DRAIN := 160.0
-const DRAFT_RPM := 250.0
+const DRAFT_RPM := 350.0
 const DRAFT_GRACE := 0.35
 const TOPPLE_TIME := 0.35
 const END_GUARD := 0.35
@@ -90,14 +91,16 @@ const TESLA_RPM_DIVISOR := 30000.0
 const TESLA_SLOW_TIME := 0.20
 const TESLA_SPEED_MULT := 0.60
 
-const ENEMY_HP := [[50.0, 240.0], [75.0, 350.0], [100.0, 500.0]]
-const ENEMY_RADIUS := [28.0, 42.0]
-const ENEMY_ACCEL := [260.0, 520.0]
-const ENEMY_SPEED := [135.0, 250.0]
-const ENEMY_REWARD := [300.0, 640.0]
+const ENEMY_HP := [[50.0, 220.0], [75.0, 340.0], [95.0, 470.0]]
+const SPECIAL_HP := [45.0, 4800.0, 14000.0, 11500.0]
+const ENEMY_RADIUS := [28.0, 42.0, 24.0, 56.0, 60.0, 46.0]
+const ENEMY_ACCEL := [260.0, 520.0, 380.0, 340.0, 300.0, 420.0]
+const ENEMY_SPEED := [135.0, 250.0, 195.0, 165.0, 145.0, 190.0]
+const ENEMY_REWARD := [300.0, 640.0, 240.0, 1000.0, 1000.0, 1000.0]
 const PASSIVE_WEAPON_REWARD_MULT := 0.20
 const ACTIVE_WEAPON_REWARD_WINDOW := 0.75
-const ENEMY_CONTACT := [250.0, 800.0]
+const ENEMY_CONTACT := [[220.0, 550.0], [250.0, 720.0], [280.0, 850.0]]
+const SPECIAL_CONTACT := [180.0, 550.0, 680.0, 720.0]
 const SAW_PERIOD := 2.8
 const SAW_TELEGRAPH := 0.30
 const SAW_LUNGE := 560.0
@@ -108,16 +111,16 @@ const SPAWN_DISTANCE := 140.0
 const SPAWN_GRACE := 0.25
 const INITIAL_POTS := 3
 const INITIAL_RING := 220.0
-const POT_INTERVAL := [1.6, 1.75, 1.3]
+const POT_INTERVAL := [1.6, 1.7, 1.35]
 const POT_DOUBLE_EVERY := 3
 const POT_DOUBLE := 2
-const SAW_INTERVAL := [8.0, 4.3, 2.75]
-const FIRST_SAW := 10.0
+const SAW_INTERVAL := [8.5, 4.4, 2.9]
+const FIRST_SAW := 9.0
 
 const BACKDROP_SIZE := Vector2(720, 1280)
 const BOWL_SIZE := Vector2(704, 704)
 const CORE_SIZE := Vector2(84, 84)
-const ENEMY_SIZE := [Vector2(68, 68), Vector2(96, 96)]
+const ENEMY_SIZE := [Vector2(68, 68), Vector2(96, 96), Vector2(56, 56), Vector2(128, 128), Vector2(136, 136), Vector2(104, 104)]
 const WEAPON_SCALE := 0.62
 const WEAPON_ORIGIN := Vector2(-64, -108)
 const LIGHTNING_SPAN := 168.0
@@ -175,10 +178,10 @@ const DRAFT_ICON_CENTER := Vector2(104, 108)
 const DRAFT_ICON_SIZE := Vector2(132, 132)
 const DRAFT_NAME := Rect2(0, 177, 208, 35)
 const DRAFT_STAT := Rect2(0, 218, 208, 35)
-const END_TITLE := Rect2(28, 345, 664, 98)
-const END_STATS := Rect2(130, 448, 460, 176)
+const END_TITLE := Rect2(28, 286, 664, 72)
+const END_STATS := Rect2(110, 366, 500, 180)
 
-const DRAFT_TICKS := [900, 1800, 2700, 3600, 4500]
+const MID_BOWL_TICK := 12 * HZ
 const CARD_COUNT := 3
 const REFORGE_COST := 300.0
 const REFORGE_FLOOR := 600.0
@@ -188,7 +191,7 @@ const BLUEPRINT_CENTER := Vector2(360, 258)
 const BLUEPRINT_RADIUS := 96.0
 const BLUEPRINT_SLOT := 64.0
 const GYRO_LABEL := Rect2(28, 368, 664, 38)
-const END_BLUEPRINT_CENTER := Vector2(360, 753)
+const END_BLUEPRINT_CENTER := Vector2(360, 706)
 const WEAPON_MASS := [1.0, 2.0, 1.0, 2.2, 1.5, 1.5, 1.0, 1.0, 1.5, 1.0, 2.0, 1.5]
 const WEAPON_NAMES := ["Bone Scythe", "Magma Cleaver", "Tesla Coil", "Iron Anchor",
 	"Grapple Hook", "Mirror Buckler", "Frost Obelisk", "Plague Censer",
@@ -294,3 +297,95 @@ const SLOT_TIER := Rect2(0, 43, 64, 21)
 const SOCKET_ICON_SCALE := [0.39, 0.46]
 const CHAKRAM_ART_FILL := 76.0 / 96.0
 const MORTAR_ART_FILL := 44.0 / 64.0
+
+const BOSS_NAMES := ["BONE REGENT", "FURNACE GOLIATH", "GEMINI IDOLS"]
+const BOSS_HP := [4800.0, 14000.0, 23000.0]
+const BOSS_DRAIN_MULT := 0.85
+const BOSS_KNOCKBACK_MULT := 0.35
+const BOSS_PARRY_GAIN := 1200.0
+const BOSS_IFRAME := 0.45
+const DESCENT_GRACE := 0.50
+const RING_RADIUS := 92.0
+const VENT_CYCLE := 4.0
+const VENT_WARNING := 2.4
+const VENT_ERUPTION := 3.2
+const HAZARD_RADIUS := [26.0, 54.0, 68.0, 46.0]
+const HAZARD_SIZE := [60.0, 120.0, 144.0, 100.0]
+# Kind, polar angle in degrees, distance from center, vent offset in seconds.
+const HAZARD_LAYOUT := [
+	[[Hazard.PILLAR, 330, 148, 0], [Hazard.PILLAR, 210, 148, 0], [Hazard.OIL, 90, 148, 0]],
+	[[Hazard.VENT, 330, 146, 0], [Hazard.VENT, 210, 146, 2], [Hazard.OIL, 90, 148, 0],
+		[Hazard.PILLAR, 0, 168, 0], [Hazard.PILLAR, 180, 168, 0]],
+	[[Hazard.MAGNET, 330, 148, 0], [Hazard.MAGNET, 210, 148, 0], [Hazard.VENT, 90, 150, 1],
+		[Hazard.PILLAR, 0, 168, 0], [Hazard.PILLAR, 180, 168, 0]],
+]
+
+const CRUCIBLE_BURST_DELAY := 0.55
+const UNBOUND_BURST_DELAY := 0.45
+const TETHER_KICK := 320.0
+const BOSS_SLOW_STRENGTH := 0.50
+const BOSS_PARRY_DAMAGE_MULT := 1.50
+const BOSS_HIT_STOP := 0.07
+const BOSS_MIN_RECOIL := 420.0
+const BOSS_BODY_COOLDOWN := 0.35
+const BOSS_PLAYER_SHARE := 0.75
+const BOSS_KEELHAUL_DAMAGE := 1.50
+const BOSS_HALF_HP := 0.50
+const BOSS_SPAWN_Y := 430.0
+const BOSS_ALTERNATE_Y := 760.0
+const BOSS_SPAWN_PLAYER_Y := 540.0
+const ESCORT_TICKS := 270
+const ESCORT_CAP := 2
+const REGENT_FIRST_SUMMON := 0.60
+const REGENT_SUMMON_PERIOD := [4.4, 3.4]
+const REGENT_SUMMON_PACK := [3, 4]
+const REGENT_SUMMON_CAP := 5
+const REGENT_SUMMON_RANGE := 86.0
+const REGENT_SUMMON_NOVA := 90.0
+const BOSS_CHARGE_PERIOD := [[3.2, 2.4], [3.8, 3.0], [3.4, 2.2]]
+const BOSS_CHARGE_WARNING := [0.40, 0.45, 0.40]
+const BOSS_CHARGE_SPEED := [Vector2(600, 660), Vector2(580, 580), Vector2(590, 590)]
+const BOSS_BURST_RADIUS := 105.0
+const BOSS_BURST_LOSS := 320.0
+const RING_ARMOR_MULT := 0.55
+const RING_EXPOSED_MULT := 1.30
+const RING_BREAK_TIME := 3.2
+const RING_OVERHEAT_TIME := 1.8
+const RING_KICK := 360.0
+const GEMINI_OFFSET := 115.0
+const GEMINI_FIRST_REWARD := 700.0
+const UNBOUND_SPEED := 255.0
+const TETHER_FLANK_DISTANCE := 130.0
+const TETHER_FLANK_RATE := 0.9
+const TETHER_HALF_WIDTH := 14.0
+const TETHER_LOSS := 480.0
+const TETHER_BREAK_TIME := 3.0
+const TETHER_ART_SPAN := 224.0
+const PILLAR_PULSE_TIME := 0.10
+const PILLAR_PLAYER_RESTITUTION := 1.15
+const PILLAR_ENEMY_RESTITUTION := 0.95
+const PILLAR_SHOT_RESTITUTION := 0.90
+const PILLAR_PLAYER_KICK := 380.0
+const PILLAR_ENEMY_KICK := 320.0
+const PILLAR_DAMAGE_SPEED := 300.0
+const PILLAR_COOLDOWN := 0.25
+const PILLAR_DAMAGE := [28.0, 0.006]
+const OIL_RADIUS_SHARE := 0.35
+const OIL_PLAYER_TRACTION := 0.15
+const OIL_ENEMY_TRACTION := 0.25
+const OIL_STICKY_SPEED := 240.0
+const OIL_SPIN_LOSS := 110.0
+const MAGNET_DEAD_ZONE := 4.0
+const MAGNET_CORE := 32.0
+const MAGNET_SPIN_LOSS := 180.0
+const MAGNET_PLAYER_PULL := 210.0
+const MAGNET_ENEMY_PULL := 165.0
+const MAGNET_BOSS_PULL := 58.0
+const VENT_RADIUS_SHARE := 0.6
+const VENT_SPIN_LOSS := 320.0
+const VENT_PLAYER_KICK := 420.0
+const VENT_ENEMY_KICK := 260.0
+const VENT_COOLDOWN := 0.25
+const VENT_DAMAGE := [35.0, 0.005]
+const VENT_BURN_TIME := 1.5
+const VENT_BURN_MULT := 0.60

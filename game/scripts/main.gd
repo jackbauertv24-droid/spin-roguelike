@@ -87,6 +87,8 @@ func handle_touch(event: InputEventScreenTouch) -> void:
 				art.blocked_launch(direction)
 		elif action == InputState.Action.TAP:
 			sim.tap()
+			if sim.phase == T.Phase.END:
+				end_guard = T.END_GUARD
 		return
 	if modal_target == Hud.NO_TARGET or hud.target_at(event.position, sim, end_guard) != modal_target:
 		return

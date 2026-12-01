@@ -12,22 +12,24 @@ const REFORGE_RPM := 4500.0
 
 static func run() -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
-	print("Seed | Bot | Survived | Death (s) | Peak RPM | Overdrive (s) | Kills | Fusion | Alloy")
+	print("Seed | Bot | Win | Active (s) | Peak RPM | Overdrive (s) | Kills | Fusion | Alloy | Boss 1 reached | Bosses slain | Fight times (s)")
 	for seed in SEEDS:
 		for bot in POLICIES:
 			var row := finish(Sim.new(seed), bot)
 			rows.append(row)
-			var death := "-" if row.survived else "%.2f" % row.elapsed
-			print("%d | %s | %s | %s | %d | %.2f | %d | %d | %d" % [
-				seed, bot, "yes" if row.survived else "no", death, roundi(row.peak),
-				row.overdrive, row.kills, row.fusion, row.alloy])
+			var elapsed := "%.2f" % row.elapsed
+			print("%d | %s | %s | %s | %d | %.2f | %d | %d | %d | %s | %d | %s" % [
+				seed, bot, "yes" if row.survived else "no", elapsed, roundi(row.peak),
+				row.overdrive, row.kills, row.fusion, row.alloy, row.boss_one, row.bosses, row.fight_times])
 	return rows
 
 static func finish(sim: Sim, bot: String) -> Dictionary:
 	var overdrive_ticks := 0
-	var first_overdrive_wave := 0
 	var launches := 0
-	var max_frames := T.WAVE_TIME * T.WAVE_COUNT * T.HZ * 2
+	var boss_one := false
+	var fight_times: Array[float] = []
+	var fight_start := 0.0
+	var max_frames := 240 * T.HZ
 	for frame in max_frames:
 		if sim.phase == T.Phase.DRAFT:
 			if bot == "skilled":
@@ -36,6 +38,8 @@ static func finish(sim: Sim, bot: String) -> Dictionary:
 				sim.pick(sim.draft_hand[0])
 		if sim.phase != T.Phase.PLAY:
 			break
+		var was_boss := sim.boss_active
+		var slain := sim.bosses_slain
 		if sim.hitstop == 0.0:
 			if bot == "simple" and drive(sim):
 				launches += 1
@@ -43,13 +47,17 @@ static func finish(sim: Sim, bot: String) -> Dictionary:
 				launches += 1
 		var previous_tick := sim.ticks
 		sim.frame(DT)
+		if not was_boss and sim.boss_active:
+			fight_start = sim.sim_time
+			boss_one = boss_one or sim.wave == 0
+		if sim.bosses_slain > slain:
+			fight_times.append(sim.sim_time - fight_start)
 		if sim.rpm >= T.OVERDRIVE_RPM:
-			if first_overdrive_wave == 0:
-				first_overdrive_wave = sim.wave + 1
 			overdrive_ticks += sim.ticks - previous_tick
 	return {
-		"bot": bot, "survived": sim.won, "elapsed": sim.ticks * DT,
-		"first_overdrive_wave": first_overdrive_wave, "peak": sim.peak, "overdrive": overdrive_ticks * DT, "kills": sim.kills,
+		"bot": bot, "survived": sim.won, "elapsed": sim.sim_time,
+		"boss_one": boss_one, "bosses": sim.bosses_slain, "fight_times": fight_times,
+		"peak": sim.peak, "overdrive": overdrive_ticks * DT, "kills": sim.kills,
 		"launches": launches, "fusion": sim.socket_tier.count(2),
 		"alloy": sim.alloy_strength.size() - sim.alloy_strength.count(0.0),
 		"finished": sim.won or sim.phase == T.Phase.TOPPLING,
@@ -59,8 +67,13 @@ static func staged(seed: int, wave: int) -> Dictionary:
 	var sim := Sim.new(seed)
 	sim.enemies.clear()
 	for index in wave * 2:
-		sim.ticks = T.DRAFT_TICKS[index]
-		sim.open_draft()
+		if index % 2 == 1:
+			sim.start_boss()
+			for boss in sim.live_bosses():
+				sim.hurt(boss, boss.hp)
+			sim.resolve_boss_clear()
+		else:
+			sim.open_draft()
 		sim.pick(sim.draft_hand[0])
 	sim.rpm = T.START_RPM
 	sim.peak = T.START_RPM
@@ -97,7 +110,7 @@ static func drive(sim: Sim) -> bool:
 	for enemy in sim.enemies:
 		if enemy.spawning():
 			continue
-		if sim.parry_cd <= 0.0 and enemy.kind == T.Enemy.SAW and incoming_lunge(sim, enemy):
+		if sim.parry_cd <= 0.0 and (enemy.kind == T.Enemy.SAW or enemy.is_boss()) and incoming_lunge(sim, enemy):
 			sim.tap()
 		var distance := sim.position.distance_squared_to(enemy.position)
 		if distance < best:
@@ -116,16 +129,22 @@ static func drive_skilled(sim: Sim) -> bool:
 	var drag := lerpf(T.FRICTION_LOW, T.FRICTION_HIGH, sim.rpm / T.MAX_RPM)
 	var ready := sim.launch_cd <= 0.0
 	var recent := sim.recent_enemy
-	if sim.parry_cd <= 0.0 and recent != null and recent.kind == T.Enemy.SAW and sim.sim_time - sim.recent_time <= T.PARRY_GRACE:
+	if sim.parry_cd <= 0.0 and (sim.recent_tether or (recent != null and (recent.kind == T.Enemy.SAW or recent.is_boss()))) and sim.sim_time - sim.recent_time <= T.PARRY_GRACE:
 		sim.tap()
+	if sim.tether_live() and sim.parry_cd <= 0.0:
+		var idols := sim.live_bosses()
+		var projected := sim.position + sim.velocity * 0.10
+		var beam := Geometry2D.get_closest_point_to_segment(projected, idols[0].position, idols[1].position)
+		if projected.distance_to(beam) < T.PLAYER_RADIUS + 14.0:
+			sim.tap()
 	for enemy in sim.enemies:
 		if enemy.spawning():
 			continue
 		var offset := enemy.position - sim.position
 		var distance := offset.length()
 		var direction := offset.normalized()
-		var reach := T.PLAYER_RADIUS + enemy.radius
-		if enemy.kind == T.Enemy.SAW:
+		var reach := T.PLAYER_RADIUS + enemy.clash_radius()
+		if enemy.kind == T.Enemy.SAW or enemy.is_boss():
 			if closest_saw == null or distance < sim.position.distance_to(closest_saw.position):
 				closest_saw = enemy
 			if sim.parry_cd <= 0.0:
@@ -149,8 +168,10 @@ static func drive_skilled(sim: Sim) -> bool:
 	if kill_direction != Vector2.ZERO:
 		return sim.launch(kill_direction, 1.0)
 	if closest_saw != null:
+		if closest_saw.is_boss() and sim.parry_cd <= 0.0:
+			return sim.launch(sim.position.direction_to(closest_saw.position), 1.0)
 		var offset := closest_saw.position - sim.position
-		var reach := T.PLAYER_RADIUS + closest_saw.radius
+		var reach := T.PLAYER_RADIUS + closest_saw.clash_radius()
 		# Aim just outside core contact to let the rim weapons graze the Saw.
 		var skew := asin(clampf((reach + 8.0) / maxf(reach, offset.length()), 0.0, 0.95))
 		var aim := offset.normalized().rotated(skew)
@@ -161,13 +182,20 @@ static func drive_skilled(sim: Sim) -> bool:
 	return false
 
 static func clear_runway(sim: Sim, target: Enemy, direction: Vector2, travel: float, speed: float) -> bool:
+	for hazard in sim.hazards:
+		if hazard.kind != T.Hazard.PILLAR:
+			continue
+		var point: Vector2 = hazard.position
+		var closest := Geometry2D.get_closest_point_to_segment(point, sim.position, sim.position + direction * travel)
+		if point.distance_to(closest) < T.PLAYER_RADIUS + T.HAZARD_RADIUS[T.Hazard.PILLAR]:
+			return false
 	for enemy in sim.enemies:
-		if enemy == target or enemy.kind != T.Enemy.SAW or enemy.spawning():
+		if enemy == target or (enemy.kind != T.Enemy.SAW and not enemy.is_boss()) or enemy.spawning():
 			continue
 		var offset := enemy.position - sim.position
 		var along := clampf(offset.dot(direction), 0.0, travel)
 		var future := offset + enemy.velocity * (along / speed)
 		var closest := direction * clampf(future.dot(direction), 0.0, travel)
-		if future.distance_to(closest) < T.PLAYER_RADIUS + enemy.radius:
+		if future.distance_to(closest) < T.PLAYER_RADIUS + enemy.clash_radius():
 			return false
 	return true
