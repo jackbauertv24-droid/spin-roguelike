@@ -19,6 +19,8 @@ signal nova(point: Vector2, radius: float, tint: Color)
 signal flame(point: Vector2, direction: Vector2, tint: Color)
 
 var rng := RandomNumberGenerator.new()
+var spawn_rng := RandomNumberGenerator.new()
+var run_seed: int
 var enemies: Array[Enemy] = []
 var weapons: Array[int] = []
 var socket_cd: Array[float] = []
@@ -70,8 +72,10 @@ var pot_events := 0
 var next_pot_tick: int
 var next_saw_tick: int
 
-func _init(run_seed: int) -> void:
+func _init(seed_value: int) -> void:
+	run_seed = seed_value
 	rng.seed = run_seed
+	spawn_rng.seed = run_seed ^ 0x9e3779b9
 	weapons.resize(T.SOCKETS.size())
 	weapons.fill(NO_WEAPON)
 	socket_cd.resize(T.SOCKETS.size())
@@ -396,13 +400,13 @@ func spawn(kind: int) -> void:
 	var ring := minf(T.SPAWN_RING, T.BOWL_RADIUS - float(T.ENEMY_RADIUS[kind]))
 	var offset := position - T.CENTER
 	var distance := offset.length()
-	var heading := rng.randf_range(0.0, TAU)
+	var heading := spawn_rng.randf_range(0.0, TAU)
 	if distance > ring - T.SPAWN_DISTANCE:
 		# Sample only the part of the ring outside the player's exclusion circle.
 		var cosine := (distance * distance + ring * ring
 			- T.SPAWN_DISTANCE * T.SPAWN_DISTANCE) / (2.0 * distance * ring)
 		var excluded := acos(clampf(cosine, -1.0, 1.0))
-		heading = offset.angle() + rng.randf_range(excluded, TAU - excluded)
+		heading = offset.angle() + spawn_rng.randf_range(excluded, TAU - excluded)
 	enemies.append(Enemy.new(kind, T.CENTER + Vector2.from_angle(heading) * ring, wave))
 
 func add_weapon(kind: int, slot := -1) -> void:
