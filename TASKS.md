@@ -31,3 +31,13 @@
 | T21 | M2 bug fixes from QA | codex (engineer) | done | [T21](reports/) |
 | T22 | Fix share/copy actions; QA jump-to-boss URL hooks | codex (engineer) | done | [T22](reports/) |
 | T23 | QA: bosses and share actions on the live build | codex (qa) | done | [T23](reports/) |
+| T24 | CI-gate end-to-end check (scripted, no LLM) | shell (infra) | done | [T24](reports/) |
+| T25 | Fix stale copy instruction after closing the link fallback | codex (engineer) | done | [T25](reports/) |
+| T26 | M5 design: game feel, cores, onboarding, performance | agy (designer) | done | [T26](reports/) |
+| T27 | M5 art: cores and hint icons | codex (artist) | done | [T27](reports/) |
+| T28 | M5 code: game feel, cores, onboarding, performance | codex (engineer) | done | [T28](reports/) |
+| T29 | M5 QA against the acceptance list | agy (qa) | done | [T29](reports/) |
+| T29C | Coverage re-check for T29 | codex (qa) | done | [T29C](reports/) |
+| T29CF | Fix QA failures from T29C | codex (engineer) | done | [T29CF](reports/) |
+| T29CR | Re-check T29C failures | codex (qa) | done | [T29CR](reports/) |
+| T30 | Android: debug APK built in GitHub Actions | codex (engineer) | done | [T30](reports/) |

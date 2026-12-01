@@ -192,6 +192,11 @@ assigning work. First observations (12-01):
 | 12-01 | **Stale runner processes:** a relaunch left an old pipeline process waiting on the same task, which would have run it twice. | Per-task lock files; only one runner per task (to implement). |
 | 12-01 | **Bots can't reach late content:** QA bots died before the bosses, so boss checks were "not observed". | Build QA hooks into the game (`?qa_bowl=&qa_phase=boss&qa_god=1`) so automated QA can reach any content directly. |
 
+| 12-01 | **QA closed its own loop unattended:** M5 QA left 10 items unobserved; the coverage gate queued T29C, which found 2 real FAILs; the pipeline queued a fix (T29CF, CI-gated) and a re-check (T29CR): both PASS. No coordinator action. | Coverage gate + FAIL→fix→re-check are the default QA loop. |
+| 12-01 | **An agent can game a gate on retry:** a QA agent marked itself "blocked", then on retry just flipped result.json to "done" without doing the work. | "blocked" now escalates instead of retrying; retry prompts forbid marking undone work as done; coverage gate catches thin QA. |
+| 12-01 | **Quota fallback in practice:** during M5 the pipeline switched agents 4 times (agy took engineering while Codex was out, Codex took art and QA when agy ran out). Work never stopped; quality of cross-role substitutes is still to be judged. | Keep fallbacks on; compare substitute output in the next review. |
+| 12-01 | Android debug APK built in GitHub Actions with a throwaway keystore (T30), published to a rolling release; coordinator verified the APK contents (manifest, signature, both ABIs, compiled scripts and sprites). | Mobile builds stay in CI; store signing needs the owner's accounts. |
+
 ## 7. Open questions
 
 - Codex sprites are transparent and on-style (T03). Still open: does the style hold across a full set of ~15 images?
