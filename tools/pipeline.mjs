@@ -52,6 +52,8 @@ function sessionOf(spec, runDir) {
     if (spec.agent === 'agy') { const j = fs.readFileSync(path.join(runDir, 'run.json'), 'utf8').trim().split('\n').pop(); return JSON.parse(j).conversation_id; } } catch {}
   return null;
 }
+function quotaHit(runDir) { for (const f of ['run.err', 'run.json', 'run.log']) { const p = path.join(runDir, f);
+  if (fs.existsSync(p) && /RESOURCE_EXHAUSTED|quota reached|usage limit|rate limit reached/i.test(fs.readFileSync(p, 'utf8').slice(-4000))) return true; } return false; }
 function verify(spec, wt, runDir) {
   try { return { pass: true, digest: sh(`node tools/verify.mjs tasks/${spec.id}.json ${wt} --base main --run-dir ${runDir}`) }; }
   catch (e) { return { pass: false, digest: (e.stdout || String(e)).trim() }; }
@@ -68,8 +70,13 @@ async function runTask(id) {
   const resume = spec.session === 'resume' ? sessions[role] : null;
   setState(id, { status: 'running', agent: spec.agent, role: spec.role, resume: !!resume }); log(`${id} START ${role}${resume ? ' (resumed session)' : ''}`);
   await runAgent(spec, wt, runDir, `Read scratch/brief.md in ${wt} and follow it exactly. Work only inside ${wt}.`, resume);
-  let sid = sessionOf(spec, runDir) || resume; if (sid) { const s = rd(SESS, {}); s[role] = sid; wr(SESS, s); }
+  if (quotaHit(runDir) && spec.fallback) { log(`${id} QUOTA ${spec.agent} exhausted -> fallback ${spec.fallback}`);
+    spec.agent = spec.fallback; spec.session = 'fresh'; fs.writeFileSync(path.join(wt, 'scratch/brief.md'), brief(spec, wt));
+    await runAgent(spec, wt, runDir, `Read scratch/brief.md in ${wt} and follow it exactly. Work only inside ${wt}.`, null); }
+  const role2 = `${spec.agent}:${spec.role}`;
+  let sid = sessionOf(spec, runDir) || resume; if (sid) { const s = rd(SESS, {}); s[role2] = sid; wr(SESS, s); }
   let v = verify(spec, wt, runDir);
+  if (!v.pass && quotaHit(runDir)) { setState(id, { status: 'escalated' }); log(`${id} ESCALATE quota exhausted for ${spec.agent} and no fallback`); return; }
   if (!v.pass && sid) { log(`${id} RETRY ${v.digest}`);
     await runAgent(spec, wt, runDir, `The automatic gates FAILED for your task:\n${v.digest}\nFix exactly these problems in ${wt} (see scratch/verify.json for details), keep everything else, then update scratch/result.json.`, sid);
     v = verify(spec, wt, runDir); }

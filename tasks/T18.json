@@ -1,3 +1,23 @@
-{ "id": "T18", "title": "M3 QA: bowls and bosses", "agent": "agy", "role": "qa", "session": "resume", "deps": ["T16", "T17"],
-  "allowed": ["tools/playtest.mjs", "reports/T18-m3-qa.md", "docs/roles/qa.md"],
-  "deliverables": ["reports/T18-m3-qa.md"], "gates": ["result-json"] }
+{
+  "id": "T18",
+  "title": "M3 QA: bowls and bosses",
+  "agent": "codex",
+  "role": "qa",
+  "session": "fresh",
+  "deps": [
+    "T16",
+    "T17"
+  ],
+  "allowed": [
+    "tools/playtest.mjs",
+    "reports/T18-m3-qa.md",
+    "docs/roles/qa.md"
+  ],
+  "deliverables": [
+    "reports/T18-m3-qa.md"
+  ],
+  "gates": [
+    "result-json"
+  ],
+  "note": "reassigned from agy (quota exhausted 12-01)"
+}

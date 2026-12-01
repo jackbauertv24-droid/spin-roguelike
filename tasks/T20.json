@@ -1,3 +1,22 @@
-{ "id": "T20", "title": "M4 QA: viral features on the live build", "agent": "agy", "role": "qa", "session": "resume", "deps": ["T19"],
-  "allowed": ["tools/playtest.mjs", "reports/T20-m4-qa.md", "docs/roles/qa.md"],
-  "deliverables": ["reports/T20-m4-qa.md"], "gates": ["result-json"] }
+{
+  "id": "T20",
+  "title": "M4 QA: viral features on the live build",
+  "agent": "codex",
+  "role": "qa",
+  "session": "fresh",
+  "deps": [
+    "T19"
+  ],
+  "allowed": [
+    "tools/playtest.mjs",
+    "reports/T20-m4-qa.md",
+    "docs/roles/qa.md"
+  ],
+  "deliverables": [
+    "reports/T20-m4-qa.md"
+  ],
+  "gates": [
+    "result-json"
+  ],
+  "note": "reassigned from agy (quota exhausted 12-01)"
+}
