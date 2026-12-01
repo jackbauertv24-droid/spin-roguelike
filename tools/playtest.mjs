@@ -293,27 +293,48 @@ function inspectPngBuffer(pngBuf) {
     }
   }
 
-  // 3. Draft cards signature across 3 columns [48..216], [276..444], [504..672] spanning y=460..735 (covers M1 & M2 layouts).
+  // 3. Draft cards signature across 3 columns [48..216], [276..444], [504..672] spanning y=430..750 (M1 & M2),
+  //    plus M2 card header badges (★ FUSE -> TIER II or ⚡ SYNERGY at y=442..469) and REFORGE button (y=800..868).
+  const cardOriginsX = [28, 256, 484];
+  const cardBadges = [false, false, false];
   let matchedDraftCols = 0;
-  let draftCardText = 0;
-  for (const [x0, x1] of [[48, 216], [276, 444], [504, 672]]) {
+  for (let cIdx = 0; cIdx < 3; cIdx++) {
+    const x0 = cardOriginsX[cIdx] + 20;
+    const x1 = cardOriginsX[cIdx] + 188;
     let colFill = 0;
     let colTotal = 0;
     for (const y of [475, 535, 595, 675]) {
       for (let x = x0 + 16; x <= x1 - 16; x += 16) {
         colTotal++;
         const [ri, gi, bi] = px(x, y);
-        // Card interior (#23212f) or weapon icon/label pixels inside the card
         const isSlate = ri >= 22 && ri <= 55 && gi >= 20 && gi <= 52 && bi >= 32 && bi <= 68 && bi - gi >= 4;
         if (isSlate) colFill++;
       }
     }
     if (colFill >= Math.floor(colTotal * 0.65)) matchedDraftCols++;
-    for (let y = 590; y <= 680; y += 6) {
-      for (let x = x0 + 16; x <= x1 - 16; x += 10) {
+
+    let badgeGold = 0;
+    for (let y = 442; y <= 469; y += 3) {
+      for (let x = x0; x <= x1; x += 6) {
         const [r, g, b] = px(x, y);
-        if (r > 195 && g > 195 && b > 195) draftCardText++;
+        if (r > 185 && g > 150 && b < 165 && r - b > 40) badgeGold++;
       }
+    }
+    cardBadges[cIdx] = badgeGold >= 8;
+  }
+
+  let reforgeGoldBorder = 0;
+  for (let x = 215; x <= 505; x += 12) {
+    for (const y of [800, 801, 867, 868]) {
+      const [r, g, b] = px(x, y);
+      if (r > 175 && g > 145 && r - b > 35) reforgeGoldBorder++;
+    }
+  }
+  let rpmDangerRed = 0;
+  for (let y = 1050; y <= 1095; y += 5) {
+    for (let x = 315; x <= 405; x += 6) {
+      const [r, g, b] = px(x, y);
+      if (r > 190 && g < 130 && b < 130 && r - g > 70) rpmDangerRed++;
     }
   }
 
@@ -474,7 +495,9 @@ function inspectPngBuffer(pngBuf) {
     isDraftModal: screen === 'draft',
     timerText,
     playerPos,
-    enemies: enemies.slice(0, 5),
+    enemies: enemies.slice(0, 6),
+    cardBadges,
+    canReforgeSafely: reforgeGoldBorder >= 6,
   };
 }
 
@@ -557,17 +580,67 @@ async function takeStoryboardShot(cdp, slug, label) {
   return { buf, info, filename };
 }
 
+function distPointToSegment(px, py, ax, ay, bx, by) {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const lenSq = vx * vx + vy * vy;
+  if (lenSq < 1) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / lenSq));
+  return Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
+}
+
 function buildAimedPull(state, fallbackAngleRad, pullPx = 178) {
   let dx = Math.cos(fallbackAngleRad);
   let dy = Math.sin(fallbackAngleRad);
   if (state?.enemies?.length > 0 && state?.playerPos) {
-    const target = state.enemies[0];
-    const vx = target.x - state.playerPos.x;
-    const vy = target.y - state.playerPos.y;
-    const len = Math.hypot(vx, vy);
-    if (len > 12) {
-      dx = vx / len;
-      dy = vy / len;
+    const px = state.playerPos.x;
+    const py = state.playerPos.y;
+    const saws = state.enemies.filter((e) => e.kind === 'saw');
+    const pots = state.enemies.filter((e) => e.kind === 'pot');
+
+    // Pick nearest Clay Pot whose launch lane stays clear (>= 92px) of any 800-RPM-damage Saw-Top.
+    let chosen = null;
+    for (const pot of pots) {
+      const vx = pot.x - px;
+      const vy = pot.y - py;
+      const len = Math.hypot(vx, vy);
+      if (len <= 12) continue;
+      const ex = px + (vx / len) * Math.min(260, len + 70);
+      const ey = py + (vy / len) * Math.min(260, len + 70);
+      const blockedBySaw = saws.some((s) => distPointToSegment(s.x, s.y, px, py, ex, ey) < 92);
+      if (!blockedBySaw) {
+        chosen = pot;
+        break;
+      }
+    }
+
+    if (chosen) {
+      const len = Math.hypot(chosen.x - px, chosen.y - py);
+      dx = (chosen.x - px) / len;
+      dy = (chosen.y - py) / len;
+    } else if (saws.length > 0) {
+      // Kite tangentially away from the nearest Saw-Top toward the open side of bowl center (360, 600).
+      const saw = saws[0];
+      const sx = px - saw.x;
+      const sy = py - saw.y;
+      const slen = Math.max(1, Math.hypot(sx, sy));
+      const ux = sx / slen;
+      const uy = sy / slen;
+      // Blend away-from-saw with center-seeking so we don't corner ourselves on the rim.
+      const cx = (360 - px) / 260;
+      const cy = (600 - py) / 260;
+      const kx = ux * 0.75 + cx * 0.65 - uy * 0.35;
+      const ky = uy * 0.75 + cy * 0.65 + ux * 0.35;
+      const klen = Math.max(1e-3, Math.hypot(kx, ky));
+      dx = kx / klen;
+      dy = ky / klen;
+    } else {
+      const any = state.enemies[0];
+      const len = Math.hypot(any.x - px, any.y - py);
+      if (len > 12) {
+        dx = (any.x - px) / len;
+        dy = (any.y - py) / len;
+      }
     }
   } else if (state?.playerPos && !state.playerPos.fallback) {
     const cx = 360 - state.playerPos.x;
@@ -604,16 +677,57 @@ async function handleDraftIfOpen(cdp, page, liveState, draftsState) {
 
   await page.waitForTimeout(160);
   const draftNum = draftsState.count + 1;
-  await takeStoryboardShot(cdp, `draft-${draftNum}`, `Weapon Draft ${draftNum} modal`);
+  let current = (await takeStoryboardShot(cdp, `draft-${draftNum}`, `Weapon Draft ${draftNum} modal`)).info;
 
-  // Pick from left/center/right draft cards at y=585 (centered inside both M1 y=460..750 and M2 y=430..742 cards).
+  // On Draft 1, exercise custom Blueprint Ring socket placement:
+  // Tap opposite Socket 3 (264, 258) to preview Balanced Gyro / non-adjacent badges, screenshot,
+  // then tap adjacent Socket 5 (408, 175) (5<->0 wrap) so adjacent Alloy Synergies with Socket 0 activate!
+  let oppBadges = null;
+  if (draftNum === 1) {
+    await touchTap(cdp, page, 264, 258, 'draft_1_select_socket_3_opposite');
+    await page.waitForTimeout(160);
+    const oppShot = await takeStoryboardShot(cdp, 'draft-1-socket-3', 'Draft 1 retargeted to opposite Socket 3');
+    oppBadges = oppShot.info.cardBadges;
+
+    await touchTap(cdp, page, 408, 175, 'draft_1_select_socket_5_wrap_adjacent');
+    await page.waitForTimeout(160);
+    current = await inspectLiveScreen(cdp);
+  }
+
+  // If no card currently shows a Fusion/Synergy gold header badge and REFORGE (-300 RPM) is safe & enabled,
+  // tap REFORGE at (360, 834) once to roll 3 fresh cards and hunt for Fusion / Alloy Synergy!
+  if (!current.cardBadges.some(Boolean) && current.canReforgeSafely) {
+    await touchTap(cdp, page, 360, 834, `draft_${draftNum}_reforge`);
+    await page.waitForTimeout(200);
+    const refShot = await takeStoryboardShot(cdp, `draft-${draftNum}-reforged`, `Draft ${draftNum} after REFORGE (-300 RPM)`);
+    current = refShot.info;
+    draftsState.reforgesUsed++;
+    oppBadges = null;
+  }
+
   const cardChoices = [
     { x: 132, y: 585, name: 'card_0_left' },
     { x: 360, y: 585, name: 'card_1_center' },
     { x: 588, y: 585, name: 'card_2_right' },
   ];
-  const pick = cardChoices[draftsState.count % cardChoices.length];
-  await touchTap(cdp, page, pick.x, pick.y, `draft_${draftNum}_pick_${pick.name}`);
+
+  // Prefer any card displaying a gold Fusion (★ FUSE -> TIER II) or Alloy Synergy (⚡ <ALLOY>) badge!
+  const badgedIdx = current.cardBadges.findIndex(Boolean);
+  const chosenIdx = badgedIdx >= 0 ? badgedIdx : draftsState.count % cardChoices.length;
+  const pick = cardChoices[chosenIdx];
+  let badgeKind = 'none';
+  if (badgedIdx >= 0) {
+    if (oppBadges) {
+      badgeKind = oppBadges[badgedIdx] ? 'fusion' : 'synergy';
+    } else {
+      badgeKind = 'fusion_or_synergy';
+    }
+    draftsState.badgedPicks++;
+    if (badgeKind === 'fusion') draftsState.fusionsTriggered++;
+    if (badgeKind === 'synergy') draftsState.synergiesTriggered++;
+  }
+
+  await touchTap(cdp, page, pick.x, pick.y, `draft_${draftNum}_pick_${pick.name}_${badgeKind}`);
   await page.waitForTimeout(240);
 
   let after = await inspectLiveScreen(cdp);
@@ -625,7 +739,17 @@ async function handleDraftIfOpen(cdp, page, liveState, draftsState) {
 
   if (!after.isDraftModal) {
     draftsState.count++;
-    recordAction('draft_completed', { draftNumber: draftsState.count, picked: pick.name, nextScreen: after.screen });
+    recordAction('draft_completed', {
+      draftNumber: draftsState.count,
+      picked: pick.name,
+      badgeKind,
+      nextScreen: after.screen,
+    });
+    // Capture arena immediately after forging a Fusion or Synergy so rim collar / synergy arc is visible!
+    if (badgedIdx >= 0 && after.screen === 'play') {
+      await page.waitForTimeout(180);
+      await takeStoryboardShot(cdp, `post-draft-${draftsState.count}-build`, `Arena rim after Draft ${draftsState.count} (${badgeKind})`);
+    }
     return true;
   }
   return false;
@@ -635,7 +759,13 @@ let browser = null;
 let endReason = 'not_reached';
 let finalTimerText = null;
 let lastObservedTimerText = null;
-const draftsState = { count: 0 };
+const draftsState = {
+  count: 0,
+  reforgesUsed: 0,
+  badgedPicks: 0,
+  fusionsTriggered: 0,
+  synergiesTriggered: 0,
+};
 let endScreenshotFile = null;
 let finalScreenshotIsEndScreen = false;
 let restartScreenshotFile = null;
@@ -846,6 +976,10 @@ const gameplayObservations = {
   endReason,
   finalTimerText,
   draftsHandled: draftsState.count,
+  reforgesUsed: draftsState.reforgesUsed,
+  badgedDraftPicks: draftsState.badgedPicks,
+  fusionsTriggered: draftsState.fusionsTriggered,
+  synergiesTriggered: draftsState.synergiesTriggered,
   endScreenshotFile,
   finalScreenshotIsEndScreen,
   restartScreenshotFile,
@@ -866,6 +1000,10 @@ const report = {
   endReason,
   finalTimerText,
   draftsHandled: draftsState.count,
+  reforgesUsed: draftsState.reforgesUsed,
+  badgedDraftPicks: draftsState.badgedPicks,
+  fusionsTriggered: draftsState.fusionsTriggered,
+  synergiesTriggered: draftsState.synergiesTriggered,
   finalScreenshotIsEndScreen,
   restartVerified,
   viewport: {
