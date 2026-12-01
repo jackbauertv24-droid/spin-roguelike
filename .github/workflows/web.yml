@@ -26,6 +26,11 @@ jobs:
       - name: Public-content check
         run: tools/check-public.sh
 
+      - name: Pipeline self-test (fake agents)
+        run: |
+          git config --global user.email ci@example.invalid && git config --global user.name ci
+          tools/pipeline-test.sh
+
       - name: Cache Godot and export templates
         id: cache
         uses: actions/cache@v4

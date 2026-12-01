@@ -61,6 +61,19 @@ The coordinator does not hand-run or hand-check routine work. Each task is two f
 6. on pass, commits, merges to main, pushes (CI then builds, tests and deploys); on a second failure, **escalates**;
 7. appends one line per event to a digest log. **The coordinator reads only the digest**, and opens details only on ESCALATE.
 
+Runner rules added 12-01 (all covered by `tools/pipeline-test.sh`, which runs fake shell agents in a throwaway repo and
+runs in CI on every push):
+- **One runner per task:** a per-task lock file (pid); a second runner for the same task logs SKIP.
+- **Session cap:** a role's session is resumed only when the task is in the same `milestone` as that session and the
+  session's accumulated tokens are below `SESSION_TOKEN_CAP`; otherwise the task starts fresh (logged as FRESH).
+- **Quota-aware scheduling:** a quota error records the agent as unavailable until its reset time (parsed from the
+  error); tasks for it switch to the role's fallback agent (default agy <-> codex; `"fallback": null` disables) or WAIT.
+  Quota detection only reads the latest attempt's output.
+- **QA closes its own loop:** a QA task (`"qa": {"report": ...}`) whose report has **FAIL** rows spawns one fix task
+  and one re-check task automatically; **NOT OBSERVED** rows are logged as COVERAGE; failures that survive one fix
+  round are logged as QA-STILL-FAILING for a decision.
+- State files are updated atomically under a lock, so several runners can share them.
+
 Every agent ends by writing `scratch/result.json` (status, summary, claims with evidence). Gates verify what can be
 checked by machine; the owner's play of each milestone build covers the rest.
 
@@ -156,7 +169,7 @@ assigning work. First observations (12-01):
 
 | 12-01 | **Hybrid sessions, first data point:** the resumed engineer session did the tuning round in 3.3 min (fresh T05: 8.3 min) but used ~1.5× the tokens, because each turn re-sends its accumulated context. | Resume for follow-ups on the same code (speed wins); start fresh at milestone boundaries (context cost). |
 
-| 12-01 | **The pipeline ran M2–M4 unattended** (T10–T23): ~2 h 20 min wall-clock; one retry recovered a timeout; the coordinator read only digest lines and QA FAIL rows. | Pipeline is the default way of working. |
+| 12-01 | **The pipeline ran M2–M4 unattended** (T10–T23): ~2 h 20 min wall-clock; one retry recovered a timeout; the coordinator read only digest lines and QA FAIL rows. | Pipeline is the default way of working. Improvements (locks, session cap, quota scheduling, QA follow-up) implemented and self-tested the same day. |
 | 12-01 | **Quotas are the real limit.** agy hit "individual quota reached" at 04:16 (reset +2.5 h), Codex hit its usage limit at 05:03 (reset 07:28). Both ran out inside ~3 h of heavy parallel use. | Track quota % per agent (usage timeline); spread roles across subscriptions; quota errors trigger fallback agents, not retries. |
 | 12-01 | **Resumed sessions grow until they drain quota:** agy's QA session, resumed across T07/T10/T14, reached ~19M cached tokens; per-turn cost grows with it. | Resume only within a milestone and cap session size; start fresh at milestone boundaries (enforce in the runner). |
 | 12-01 | **A gate that checks a report exists doesn't check what it says:** QA FAIL verdicts merged as PASS. | QA FAIL / NOT OBSERVED rows must generate fix or coverage tasks (done by hand for T22/T23; automate next). |
