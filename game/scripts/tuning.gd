@@ -144,11 +144,6 @@ const PARRY_DIM_TIME := 0.12
 const DANGER_WOBBLE := 0.12
 const DANGER_WOBBLE_RATE := 21.0
 const TOPPLE_SQUASH := Vector2(1.15, 0.34)
-const GAUGE_CENTER := Vector2(360, 1085)
-const GAUGE_RADIUS := 86.0
-const GAUGE_START := deg_to_rad(150.0)
-const GAUGE_SWEEP := deg_to_rad(240.0)
-const URGENT_TIME := 10
 const STAMP_POSITION := Vector2(706, 1254)
 const STAMP_FONT := 12
 const STAMP_ALPHA := 0.4
@@ -160,19 +155,17 @@ const RESTART_SIZE := Vector2(420, 96)
 const MODAL_ALPHA := 0.72
 
 const WAVE_LABEL := Rect2(28, 28, 168, 42)
-const TIMER_LABEL := Rect2(245, 22, 230, 64)
-const TIMER_FONT := 44
+const TIMER_LABEL := Rect2(220, 28, 280, 36)
+const TIMER_FONT := 22
 const SCORE_LABEL := Rect2(490, 28, 202, 80)
-const RPM_LABEL := Rect2(270, 1044, 180, 66)
-const RPM_UNIT_LABEL := Rect2(290, 1102, 140, 32)
+const RPM_LABEL := Rect2(270, 1044, 180, 58)
+const RPM_UNIT_LABEL := Rect2(240, 1102, 240, 32)
 const OVERDRIVE_LABEL := Rect2(210, 967, 300, 40)
 const LAUNCH_LABEL := Rect2(92, 1172, 238, 35)
 const PARRY_LABEL := Rect2(390, 1172, 238, 35)
 const LAUNCH_PILL := Vector2(100, 1220)
 const PARRY_PILL := Vector2(398, 1220)
 const PILL_SIZE := Vector2(222, 10)
-const GAUGE_STROKE := 12.0
-const GAUGE_POINTS := 64
 const STAMP_SIZE := Vector2(320, 18)
 const DRAFT_TITLE := Rect2(28, 38, 664, 70)
 const DRAFT_ICON_CENTER := Vector2(104, 108)
@@ -180,7 +173,7 @@ const DRAFT_ICON_SIZE := Vector2(132, 132)
 const DRAFT_NAME := Rect2(0, 177, 208, 35)
 const DRAFT_STAT := Rect2(0, 218, 208, 35)
 const END_TITLE := Rect2(28, 232, 664, 68)
-const END_STATS := Rect2(110, 304, 500, 176)
+const END_STATS := Rect2(110, 340, 500, 140)
 const END_SEED := Rect2(36, 482, 648, 36)
 const END_SHARE_CARD := Rect2(36, 788, 182, 68)
 const END_SAVE_CARD := Rect2(226, 788, 170, 68)
@@ -467,17 +460,39 @@ const END_CORE_STEP := 164.0
 const END_CORE_ICON_SIZE := Vector2(60, 60)
 const END_CORE_INFO := Rect2(28, 174, 664, 48)
 
-const HINT_PLAY_RECT := Rect2(100, 120, 520, 68)
+const HINT_PLAY_RECT := Rect2(100, 154, 520, 68)
 const HINT_DRAFT_RECT := Rect2(80, 104, 560, 52)
 const HINT_ICON_SIZE := Vector2(48, 48)
 const HINT_IDLE_TIME := 4.5
 const HINT_PARRY_MAX_TIME := 6.5
 const HINT_FADE_TIME := 0.18
 const HINT_TEXTS := [
-	"PULL BACK & RELEASE TO LAUNCH",
+	"DRAG BACK AND RELEASE",
 	"TAP JUST BEFORE CLASH TO PARRY (+900 RPM)",
 	"TAP SOCKET TO AIM ALLOYS  |  DUPLICATES FUSE",
 ]
 
 const FPS_RECT := Rect2(20, 1236, 440, 32)
 const FPS_PERIOD := 0.25
+
+const GUIDED_DRAIN := 75.0
+const GUIDED_POT_REWARD := 350.0
+const GUIDED_SAW_KILLS := 3
+const GUIDE_PROMPT_RECT := Rect2(76, 154, 568, 60)
+const GUIDE_MARKER_HOLD := 5.0
+const YOU_RING_RADIUS := 46.0
+const GUIDE_MARKER_FADE := 1.0
+const TARGET_SWITCH_DISTANCE := 32.0
+const AIM_PATH_COUNT := 20
+const AIM_PATH_SPACING := 36.0
+const AIM_SECONDS := 0.9
+const AIM_STOP_SPEED := 60.0
+const AIM_REBOUND := 96.0
+const GOAL_RECT := Rect2(28, 96, 664, 50)
+const LIFE_RECT := Rect2(160, 1140, 400, 16)
+const LOW_SPIN_RECT := Rect2(566, 1134, 134, 28)
+const END_REASON_RECT := Rect2(28, 304, 664, 32)
+const GAIN_START_HOLD := 0.20
+const GAIN_FLIGHT := 0.45
+const GAIN_END_HOLD := 0.25
+const GAIN_FLASH := 0.25

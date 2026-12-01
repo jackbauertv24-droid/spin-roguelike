@@ -115,7 +115,10 @@ func restart() -> void:
 	art.reset(sim)
 	var hints_flag := int(qa_options.get("hints", -1))
 	var completed_hints := false if hints_flag == 1 else (true if hints_flag == 0 else bool(meta.hints_done))
+	sim.configure_opening(bool(meta.hints_done), hints_flag)
 	hud.reset(completed_hints, hints_flag == 0)
+	sim.kill_gain.connect(func(point: Vector2, credited: float) -> void:
+		hud.on_kill_gain(art.to_global(point + art.dynamic.position), credited))
 	hud.set_fps_enabled(bool(qa_options.get("fps", false)))
 	sim.parry_feedback.connect(hud.parry_feedback)
 	sim.launch_refunded.connect(hud.on_launch_refunded)
@@ -137,6 +140,8 @@ func _physics_process(delta: float) -> void:
 				sim.phase = T.Phase.END
 		T.Phase.END:
 			end_guard = Sim.countdown(end_guard, delta)
+	if previous_phase == T.Phase.PLAY and sim.phase != T.Phase.PLAY:
+		gesture.reset()
 	if sim.phase == T.Phase.END and previous_phase != T.Phase.END:
 		end_guard = T.END_GUARD
 

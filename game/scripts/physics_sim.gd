@@ -19,6 +19,7 @@ signal nova(point: Vector2, radius: float, tint: Color)
 signal flame(point: Vector2, direction: Vector2, tint: Color)
 signal launched(point: Vector2, direction: Vector2, strength: float)
 signal launch_refunded(point: Vector2)
+signal kill_gain(point: Vector2, credited: float)
 signal player_hit(point: Vector2, loss: float)
 signal enemy_damaged(enemy: Enemy, point: Vector2, amount: float, overdrive: bool, status_tick: bool)
 signal parry_landed(point: Vector2, gain: int, boss: bool)
@@ -84,6 +85,42 @@ var next_saw_tick: int
 var launches := 0
 var unparried_hits := 0
 var saw_spawned := false
+var opening_assist := false
+var guide_pending := false
+var opening_idle_nudge := false
+var opening_pot: Enemy
+
+func configure_opening(completed_hints: bool, hints_override: int) -> void:
+	opening_assist = wave == 0 and not boss_active and (
+		hints_override == 1 or (hints_override == -1 and not completed_hints))
+	guide_pending = opening_assist
+	opening_idle_nudge = completed_hints and hints_override == -1
+	opening_pot = enemies[0] if guide_pending and not enemies.is_empty() else null
+
+func active_opening_assist() -> bool:
+	return opening_assist and wave == 0 and not boss_active
+
+func target_enemy(current: Enemy) -> Enemy:
+	if phase != T.Phase.PLAY:
+		return null
+	if guide_pending:
+		if enemies.has(opening_pot):
+			return opening_pot
+	var nearest: Enemy
+	var nearest_distance := INF
+	var current_distance := INF
+	for enemy in enemies:
+		if (not enemy.is_boss() if boss_active else enemy.spawning()):
+			continue
+		var distance := position.distance_to(enemy.position)
+		if distance < nearest_distance:
+			nearest = enemy
+			nearest_distance = distance
+		if enemy == current:
+			current_distance = distance
+	if nearest != null and current_distance < nearest_distance + T.TARGET_SWITCH_DISTANCE:
+		return current
+	return nearest
 
 func _init(seed_value: int, core_id := T.Core.BRASS) -> void:
 	run_seed = seed_value
@@ -176,14 +213,14 @@ func change_rpm(amount: float, purchase := false) -> void:
 	rpm = clampf(rpm + amount, 0.0, T.MAX_RPM)
 	peak = maxf(peak, rpm)
 	if rpm <= 0.0 and not boss_grace_pending:
+		guide_pending = false
 		phase = T.Phase.TOPPLING
 
 func launch(direction: Vector2, strength: float) -> bool:
 	if phase != T.Phase.PLAY or launch_cd > 0.0:
 		return false
 	var dynamo := weapons.find(T.Weapon.DYNAMO)
-	var boost := float(T.DYNAMO_LAUNCH[socket_tier[dynamo] - 1]) if dynamo >= 0 else 0.0
-	velocity = direction * launch_speed(rpm, strength, core) * (1.0 + boost)
+	velocity = shot_velocity(direction, strength)
 	launch_cd = max_launch_cd()
 	weapon_reward_time = active_reward_window()
 	launches += 1
@@ -278,7 +315,7 @@ func frame(delta: float) -> void:
 		if hitstop > 0.0:
 			break
 	if hitstop <= 0.0:
-		change_rpm(-drain_rate(wave, rpm) * drain_multiplier() * core_drain_mult() * (
+		change_rpm(-live_drain_rate() * drain_multiplier() * core_drain_mult() * (
 			T.BOSS_DRAIN_MULT if boss_active else 1.0) * delta)
 	if phase != T.Phase.PLAY:
 		return
@@ -297,11 +334,80 @@ func frame(delta: float) -> void:
 static func countdown(time: float, dt: float) -> float:
 	return time - dt if time - dt > 1e-9 else 0.0
 
+func live_drain_rate() -> float:
+	var rate := drain_rate(wave, rpm)
+	return rate - T.DRAIN[0] + T.GUIDED_DRAIN if active_opening_assist() else rate
+
+func shot_velocity(direction: Vector2, strength: float) -> Vector2:
+	var dynamo := weapons.find(T.Weapon.DYNAMO)
+	var boost := float(T.DYNAMO_LAUNCH[socket_tier[dynamo] - 1]) if dynamo >= 0 else 0.0
+	return direction * launch_speed(rpm, strength, core) * (1.0 + boost)
+
+func player_drag(dt: float, traction: float) -> float:
+	return exp(-lerpf(T.FRICTION_LOW, T.FRICTION_HIGH, rpm / T.MAX_RPM) * traction * dt)
+
+func forecast(direction: Vector2, strength: float) -> Dictionary:
+	var point := position
+	var motion := shot_velocity(direction, strength)
+	var dt := 1.0 / (T.HZ * T.SUBSTEPS)
+	var points := PackedVector2Array([point])
+	var bounce_index := -1
+	var spark_point := Vector2.ZERO
+	var rebound_left := T.AIM_REBOUND
+	var target: Enemy
+	var pillars: Array[Dictionary] = []
+	for hazard in hazards:
+		if hazard.kind == T.Hazard.PILLAR:
+			pillars.append(hazard)
+	for iteration in roundi(T.AIM_SECONDS / dt):
+		var speed := motion.length()
+		if speed < T.AIM_STOP_SPEED:
+			break
+		var traveled := speed * dt
+		if bounce_index >= 0:
+			traveled = minf(traveled, rebound_left)
+			rebound_left -= traveled
+		var next := point + motion / speed * traveled
+		motion *= player_drag(dt, 1.0)
+		var contacts := 0
+		var contact_point := Vector2.ZERO
+		for pillar in pillars:
+			var center: Vector2 = pillar.position
+			var radius: float = T.HAZARD_RADIUS[T.Hazard.PILLAR]
+			if next.distance_squared_to(center) < pow(radius + T.PLAYER_RADIUS, 2):
+				var outward := normal_between(center, next)
+				next = center + outward * (radius + T.PLAYER_RADIUS)
+				motion = pillar_kick(motion, outward, T.PILLAR_PLAYER_RESTITUTION, T.PILLAR_PLAYER_KICK)
+				contact_point = center + outward * radius
+				contacts += 1
+		for enemy in enemies:
+			if not enemy.spawning() and next.distance_squared_to(enemy.position) < pow(T.PLAYER_RADIUS + enemy.clash_radius(), 2):
+				target = enemy
+				break
+		if target == null:
+			var wall := bounce(next, motion, T.PLAYER_RADIUS, T.PLAYER_WALL)
+			if next != wall[0]:
+				next = wall[0]
+				motion = wall[1]
+				if contacts == 0:
+					contact_point = next + T.CENTER.direction_to(next) * T.PLAYER_RADIUS
+				contacts += 1
+		points.append(next)
+		if contacts > 0:
+			if bounce_index >= 0:
+				break
+			bounce_index = points.size() - 1
+			spark_point = contact_point
+		if target != null or contacts > 1 or rebound_left <= 0.0:
+			break
+		point = next
+	return {"points": points, "bounce_index": bounce_index, "spark": spark_point, "target": target}
+
 func step(dt: float) -> void:
 	var ratio := rpm / T.MAX_RPM
 	velocity += heavy_direction() * (T.WOBBLE_ACCEL * eccentricity) * dt
 	position += velocity * dt
-	velocity *= exp(-lerpf(T.FRICTION_LOW, T.FRICTION_HIGH, ratio) * oil_traction(position, T.PLAYER_RADIUS, T.OIL_PLAYER_TRACTION) * dt)
+	velocity *= player_drag(dt, oil_traction(position, T.PLAYER_RADIUS, T.OIL_PLAYER_TRACTION))
 	tether_down = countdown(tether_down, dt)
 	var tethered := tether_live()
 	var movers := enemies.size()
@@ -407,11 +513,13 @@ func hurt(enemy: Enemy, damage: float, weapon := NO_WEAPON, full_reward := false
 	enemies.erase(enemy)
 	shattered.emit(enemy.kind, enemy.position)
 	kills += 1
+	if weapon_reward_time > 0.0:
+		guide_pending = false
 	var was_cooling := launch_cd > 0.0
 	launch_cd = 0.0
 	if was_cooling:
 		launch_refunded.emit(position)
-	var reward := float(T.ENEMY_REWARD[enemy.kind])
+	var reward := T.GUIDED_POT_REWARD if active_opening_assist() and enemy.kind == T.Enemy.POT else float(T.ENEMY_REWARD[enemy.kind])
 	if enemy.kind == T.Enemy.GEMINI and count_kind(T.Enemy.GEMINI) == 1:
 		reward = T.GEMINI_FIRST_REWARD
 		for survivor in live_bosses():
@@ -421,7 +529,10 @@ func hurt(enemy: Enemy, damage: float, weapon := NO_WEAPON, full_reward := false
 		reward += T.SCYTHE_BONUS_II if socket_tier[weapons.find(weapon)] == 2 else T.SCYTHE_BONUS
 	if (weapon != NO_WEAPON or passive) and not full_reward and not enemy.is_boss():
 		reward *= weapon_reward_multiplier()
+	var before := rpm
 	change_rpm(reward * core_gain_mult())
+	if rpm > before:
+		kill_gain.emit(enemy.position, rpm - before)
 	if enemy.corrosion > 0.0 and not reaper_nova and not reaper_used.has(enemy):
 		reaper_burst(enemy.position)
 	return true
@@ -461,7 +572,8 @@ func process_spawns() -> void:
 			spawn(T.Enemy.POT)
 	if ticks == next_saw_tick:
 		next_saw_tick += roundi(float(T.SAW_INTERVAL[wave]) * T.HZ)
-		spawn(T.Enemy.SAW)
+		if not active_opening_assist() or kills >= T.GUIDED_SAW_KILLS:
+			spawn(T.Enemy.SAW)
 
 func spawn(kind: int) -> void:
 	if enemies.size() >= T.ENEMY_CAP:
@@ -499,6 +611,7 @@ func add_weapon(kind: int, slot := -1) -> void:
 	refresh_build()
 
 func open_draft() -> void:
+	guide_pending = false
 	phase = T.Phase.DRAFT
 	target_socket = weapons.find(NO_WEAPON)
 	draft_rerolled = false
@@ -984,6 +1097,8 @@ func clear_arena() -> void:
 	recent_enemy = null
 
 func start_boss() -> void:
+	guide_pending = false
+	opening_assist = false
 	clear_arena()
 	boss_active = true
 	boss_ticks = 0
