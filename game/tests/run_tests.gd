@@ -34,6 +34,9 @@ func run() -> void:
 	test_draft_badges()
 	test_cores_and_meta()
 	test_game_feel_and_pools()
+	test_aim_forecast()
+	test_opening_assist()
+	test_life_feedback()
 	test_aim_markers()
 	test_onboarding_and_end_cores()
 	test_balance()
@@ -278,7 +281,7 @@ func test_spawns_and_waves() -> void:
 func test_scene_flow() -> void:
 	var game := Main.instantiate()
 	root.add_child(game)
-	expect(game.hud.timer_label.text == "0:24" and game.sim.enemies.size() == 3, "main scene drops directly into play")
+	expect(game.hud.timer_label.text == "BOSS IN 0:24" and game.sim.enemies.size() == 3, "main scene drops directly into play")
 	# Feed events through the viewport so GUI routing is exercised as well.
 	touch(Vector2(300, 990), true)
 	touch(Vector2(350, 990), false)
@@ -1084,10 +1087,12 @@ func test_aim_markers() -> void:
 	game.refresh(DT)
 	var chevrons: Array[Sprite2D] = game.art.chevrons
 	var short_scale := chevrons[0].scale.x
-	expect(chevrons.size() == 4, "pull aim shows four markers")
+	expect(chevrons.size() == T.AIM_PATH_COUNT and chevrons[0].visible, "pull uses the preallocated aim path")
 	game.gesture.drag(0, Vector2(200, 0))
 	game.refresh(DT)
 	for marker in chevrons:
+		if not marker.visible or marker.modulate.a < 1.0:
+			continue
 		var texture := marker.texture as AtlasTexture
 		var pixels := texture.atlas.get_image().get_region(Rect2i(texture.region))
 		var has_gold := false
@@ -1101,6 +1106,156 @@ func test_aim_markers() -> void:
 				break
 		expect(marker.visible and marker.scale.x > short_scale and has_gold,
 			"full pull enlarges the marker and its modulated texture contains gold")
+	game.gesture.drag(0, Vector2(27, 0))
+	game.refresh(0.0)
+	expect(not chevrons[0].visible and not game.art.aim_spark.visible, "returning inside 28 px hides the forecast")
+	game.gesture.drag(0, Vector2(180, 0))
+	game.sim.launch_cd = 0.1
+	game.refresh(0.0)
+	expect(chevrons[3].visible and not chevrons[4].visible and not game.art.aim_spark.visible
+		and is_equal_approx(chevrons[0].modulate.a, T.AIM_DIM), "cooldown shows only the dim straight cue")
+	game.gesture.release(0, Vector2(180, 0), 0.1, true)
+	game.refresh(0.0)
+	expect(not chevrons[0].visible, "canceling clears the aim")
+	game.free()
+
+func test_aim_forecast() -> void:
+	var sim := fresh()
+	var rng_state := sim.spawn_rng.state
+	var rim := sim.forecast(Vector2.RIGHT, 1.0)
+	var points: PackedVector2Array = rim.points
+	var rim_index: int = rim.bounce_index
+	expect(rim_index > 0 and is_equal_approx(points[rim_index].distance_to(T.CENTER), T.BOWL_RADIUS - T.PLAYER_RADIUS),
+		"rim forecast reaches the player's collision boundary")
+	expect(points[-1].x < points[rim_index].x and points[-1].distance_to(points[rim_index]) <= T.AIM_REBOUND + 0.01,
+		"rim forecast turns inward and bounds rebound travel")
+	expect(sim.position == T.CENTER and sim.velocity == Vector2.ZERO and sim.launches == 0
+		and sim.spawn_rng.state == rng_state, "forecast leaves the live shot state and RNG untouched")
+
+	var pillar_center := T.CENTER + Vector2.RIGHT * 150.0
+	sim.hazards.append({"kind": T.Hazard.PILLAR, "position": pillar_center})
+	var pillar := sim.forecast(Vector2.RIGHT, 1.0)
+	points = pillar.points
+	var pillar_index: int = pillar.bounce_index
+	var radius: float = T.HAZARD_RADIUS[T.Hazard.PILLAR]
+	expect(pillar_index > 0 and is_equal_approx(points[pillar_index].distance_to(pillar_center), radius + T.PLAYER_RADIUS)
+		and pillar.spark == pillar_center + Vector2.LEFT * radius and points[-1].x < points[pillar_index].x,
+		"pillar forecast shares the contact radius, surface spark and rebound direction")
+
+	var pot := Enemy.new(T.Enemy.POT, T.CENTER + Vector2.RIGHT * 100.0)
+	sim.enemies.append(pot)
+	expect(sim.forecast(Vector2.RIGHT, 1.0).target == null, "spawn grace excludes forecast contacts")
+	pot.age = T.SPAWN_GRACE
+	var contact := sim.forecast(Vector2.RIGHT, 1.0)
+	expect(contact.target == pot and contact.bounce_index == -1, "forecast stops at the first eligible body contact")
+	var second := Enemy.new(T.Enemy.POT, T.CENTER + Vector2.LEFT * 100.0)
+	second.age = T.SPAWN_GRACE
+	sim.enemies.append(second)
+	expect(sim.target_enemy(null) == pot and sim.target_enemy(second) == second,
+		"target ties follow spawn order with hysteresis for an existing target")
+	second.position.x += T.TARGET_SWITCH_DISTANCE
+	expect(sim.target_enemy(pot) == second, "target switches when another enemy is exactly 32 px closer")
+	sim.wave = 2
+	sim.start_boss()
+	var bosses := sim.live_bosses()
+	sim.enemies.append(pot)
+	expect(sim.target_enemy(pot) == bosses[0], "boss priority wins over the escort")
+	sim.hurt(bosses[0], bosses[0].hp + 1.0)
+	expect(sim.target_enemy(bosses[0]) == bosses[1], "Gemini target follows the surviving Idol")
+
+func test_opening_assist() -> void:
+	var sim := Sim.new(42)
+	sim.configure_opening(false, -1)
+	expect(sim.guide_pending and sim.opening_assist and sim.target_enemy(null).position == Vector2(360, 380),
+		"fresh guide highlights the north opening pot")
+	sim.enemies.clear()
+	sim.next_pot_tick = -1
+	for count in 3:
+		sim.kills = count
+		sim.ticks = sim.next_saw_tick
+		var state := sim.spawn_rng.state
+		sim.process_spawns()
+		expect(sim.enemies.is_empty() and sim.spawn_rng.state == state and sim.next_saw_tick > sim.ticks,
+			"guided Saw event %d is skipped without consuming spawn RNG" % count)
+	sim.kills = 3
+	sim.ticks = sim.next_saw_tick
+	sim.process_spawns()
+	expect(sim.count_kind(T.Enemy.SAW) == 1, "the next scheduled Saw event spawns after the third kill")
+
+	sim = fresh()
+	sim.configure_opening(false, -1)
+	var gains: Array[float] = []
+	sim.kill_gain.connect(func(_point: Vector2, credited: float) -> void: gains.append(credited))
+	var pot := Enemy.new(T.Enemy.POT, T.CENTER + Vector2.UP * 170.0)
+	sim.enemies.append(pot)
+	sim.hurt(pot, pot.hp)
+	expect(sim.guide_pending and gains == [350.0], "passive kill credits assisted pot RPM without dismissing the guide")
+	sim.launch(Vector2.DOWN, 1.0)
+	expect(sim.guide_pending, "launch without a kill leaves the guide on")
+	sim.rpm = T.MAX_RPM - 85.0
+	for _index in 2:
+		pot = Enemy.new(T.Enemy.POT, T.CENTER + Vector2.UP * 170.0)
+		sim.enemies.append(pot)
+		sim.hurt(pot, pot.hp)
+	expect(not sim.guide_pending and sim.active_opening_assist() and gains == [350.0, 85.0],
+		"active kill clears only the guide and gain reflects cap, with no event at full life")
+
+	sim = fresh()
+	sim.configure_opening(false, -1)
+	for _tick in T.WAVE_TIME * T.HZ:
+		sim.frame(DT)
+		sim.enemies.clear()
+		if sim.phase == T.Phase.DRAFT:
+			expect(not sim.guide_pending and sim.active_opening_assist(), "draft ends the prompt but keeps horde assist")
+			sim.phase = T.Phase.PLAY
+	expect(is_equal_approx(sim.rpm, 1700.0) and sim.boss_active and not sim.active_opening_assist()
+		and sim.live_drain_rate() == T.DRAIN[0], "Brass drains to 1700 at 24 playable seconds and returns to standard tuning")
+	sim = fresh()
+	sim.configure_opening(true, -1)
+	expect(not sim.guide_pending and sim.live_drain_rate() == T.DRAIN[0], "returning run uses standard tuning")
+	sim.configure_opening(false, 0)
+	expect(not sim.guide_pending and not sim.opening_assist, "QA zero suppresses guide and assist")
+	sim.configure_opening(true, 1)
+	expect(sim.guide_pending and sim.opening_assist, "QA one forces guide and assist")
+
+func test_life_feedback() -> void:
+	var game := Main.instantiate()
+	game.query_override = "?qa_hints=1"
+	root.add_child(game)
+	var sim: Sim = game.sim
+	expect(game.hud.goal_panel.visible and game.hud.goal_label.text == "SMASH ENEMIES TO KEEP SPINNING"
+		and is_equal_approx(game.hud.rpm_fraction, 3500.0 / 15000.0), "fresh HUD shows the goal and starting life fill")
+	sim.position += Vector2(20.0, 15.0)
+	sim.sim_time = 5.5
+	sim.rpm = T.DANGER_RPM
+	game.refresh(0.0)
+	expect(game.art.player_marker.visible and game.art.player_marker.position == game.art.top.position
+		and is_equal_approx(game.art.player_marker.modulate.a, 0.5), "YOU tag follows the top and fades from five to six seconds")
+	expect(game.hud.rpm_color == game.hud.RED and game.hud.low_spin_label.visible, "1500 RPM uses the red bar and LOW SPIN copy")
+	sim.sim_time = 6.0
+	sim.rpm += 1.0
+	game.refresh(0.0)
+	expect(not game.art.player_marker.visible and not game.hud.low_spin_label.visible
+		and game.hud.rpm_color == game.hud.CYAN, "marker clears at six seconds and normal life styling returns above 1500 RPM")
+	game.hud.on_kill_gain(Vector2(300, 400), 350.0)
+	game.refresh(0.3)
+	game.hud.on_kill_gain(Vector2(420, 500), 85.0)
+	game.refresh(0.0)
+	expect(game.hud.gain_label.text == "+435 RPM" and game.hud.gain_origin == Vector2(420, 500)
+		and game.hud.gain_elapsed == 0.0, "credited gains sum and restart from the latest impact")
+	sim.open_draft()
+	game.refresh(0.0)
+	expect(not game.hud.gain_label.visible and not game.hud.goal_panel.visible and game.art.highlighted == null,
+		"opening cues, goal and gain clear on phase exit")
+	sim.phase = T.Phase.END
+	game.refresh(0.0)
+	expect(game.hud.end_reason.text == "RPM HIT 0 BEFORE THE BOWL 1 BOSS."
+		and game.hud.end_stats.get_minimum_size().y <= T.END_STATS.size.y, "horde loss reason and five stats fit the result layout")
+	sim.boss_active = true
+	sim.wave = 1
+	expect(game.hud.result_reason(sim) == "RPM HIT 0 DURING THE BOWL 2 BOSS FIGHT.", "boss loss identifies the actual fight")
+	sim.won = true
+	expect(game.hud.result_reason(sim) == "YOU DEFEATED ALL 3 BOSS ENCOUNTERS.", "clear reason identifies three defeated encounters")
 	game.free()
 
 func test_onboarding_and_end_cores() -> void:
@@ -1111,8 +1266,8 @@ func test_onboarding_and_end_cores() -> void:
 	expect(not game.sim.qa_run and game.hud.fps_panel.visible
 		and game.hud.fps_label.text.begins_with("FPS ") and game.hud.fps_label.text.contains("/72"),
 		"qa_fps=1 displays diagnostic strip without marking qa_run")
-	expect(game.hud.play_hint.visible and game.hud.play_hint_label.text == T.HINT_TEXTS[0]
-		and game.hud.play_hint.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+	expect(game.hud.guide_hint.visible and game.hud.guide_hint_label.text == "DRAG BACK AND RELEASE TO SMASH IT"
+		and game.hud.guide_hint.mouse_filter == Control.MOUSE_FILTER_IGNORE,
 		"fresh profile shows non-blocking Hint 1 at Bowl 1 start")
 	# Drag directly across Hint 1's rect to prove touch pass-through.
 	touch(Vector2(260, 150), true)
@@ -1123,7 +1278,12 @@ func test_onboarding_and_end_cores() -> void:
 	expect(game.sim.launches == 1, "touch drag over Hint 1 passes straight through to launch")
 	for _step in 15:
 		game.refresh(0.02)
-	expect(not game.hud.play_hint.visible, "Hint 1 fades out after first launch")
+	expect(game.hud.guide_hint.visible, "guide persists until the first active-window kill")
+	var opening_pot: Enemy = game.sim.opening_pot
+	game.sim.hurt(opening_pot, opening_pot.hp)
+	game.refresh(0.02)
+	expect(not game.hud.guide_hint.visible and game.hud.gain_label.visible and game.hud.gain_label.text == "+350 RPM",
+		"opening shatter clears the guide and shows the credited refill")
 
 	game.sim.saw_spawned = true
 	game.refresh(0.02)

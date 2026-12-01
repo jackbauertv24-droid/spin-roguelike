@@ -19,7 +19,7 @@ const COMBAT_TOUCH = { x: 360, y: 1090 };
 const BOOT_TIMEOUT_MS = Number(process.env.PLAYTEST_BOOT_TIMEOUT_MS || 60_000);
 const MAX_END_WAIT_MS = Number(process.env.PLAYTEST_MAX_WAIT_MS || 150_000);
 
-// 6x9 normalized glyph templates for Godot's built-in font on the 44px HUD countdown timer (0..9).
+// 6x9 normalized glyph templates for Godot's built-in font on the 22px HUD countdown timer (0..9).
 const DIGIT_TEMPLATES = {
   '0': [
     '011110110011100011100001100001100001100011110011011110',
@@ -178,7 +178,7 @@ async function touchTap(cdp, page, vx, vy, label, holdMs = 48) {
   });
 }
 
-async function touchDrag(cdp, page, fromV, toV, label, { steps = 5, stepMs = 12, preReleaseMs = 14 } = {}) {
+async function touchDrag(cdp, page, fromV, toV, label, { steps = 5, stepMs = 12, preReleaseMs = 14, onHeld } = {}) {
   const box = await getCanvasBox(page);
   const start = mapDesignToPage(fromV.x, fromV.y, box);
   const end = mapDesignToPage(toV.x, toV.y, box);
@@ -199,6 +199,7 @@ async function touchDrag(cdp, page, fromV, toV, label, { steps = 5, stepMs = 12,
     });
   }
   if (preReleaseMs > 0) await page.waitForTimeout(preReleaseMs);
+  if (onHeld) await onHeld();
   await cdp.send('Input.dispatchTouchEvent', {
     type: 'touchEnd',
     touchPoints: [],
@@ -220,8 +221,8 @@ function matchDigit(bits, width, allowedDigits) {
   let bestDigit = null;
   let bestDist = Infinity;
   for (const d of allowedDigits) {
-    if (d === '1' && width > 17) continue;
-    if (d !== '1' && width < 12) continue;
+    if (d === '1' && width > 9) continue;
+    if (d !== '1' && width < 6) continue;
     for (const tpl of DIGIT_TEMPLATES[d]) {
       let dist = 0;
       for (let i = 0; i < 54; i++) {
@@ -237,9 +238,9 @@ function matchDigit(bits, width, allowedDigits) {
 }
 
 function decodeHudTimer(glyphs) {
-  if (!Array.isArray(glyphs) || glyphs.length !== 4) return null;
-  const [mG, colonG, s1G, s2G] = glyphs;
-  if (colonG.w > 12 || colonG.h > 26 || mG.h < 20 || s1G.h < 20 || s2G.h < 20) return null;
+  if (!Array.isArray(glyphs) || glyphs.length < 4) return null;
+  const [mG, colonG, s1G, s2G] = glyphs.slice(-4);
+  if (colonG.w > 6 || colonG.h > 14 || mG.h < 10 || s1G.h < 10 || s2G.h < 10) return null;
   const m = matchDigit(mG.bits, mG.w, ['0', '1']);
   const s1 = matchDigit(s1G.bits, s1G.w, ['0', '1', '2', '3', '4', '5']);
   const s2 = matchDigit(s2G.bits, s2G.w, ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
@@ -370,20 +371,20 @@ function inspectPngBuffer(pngBuf) {
     }
   }
 
-  // 5. HUD Timer glyph extraction at Rect2(295..425, 34..72) when resolution is >= 360px wide.
+  // 5. HUD Timer glyph extraction at the “BOSS IN” row when resolution is >= 360px wide.
   const glyphs = [];
   if (width >= 360) {
     let peak = 0;
-    for (let y = 34; y <= 72; y++) {
-      for (let x = 295; x <= 425; x++) peak = Math.max(peak, maxCh(x, y));
+    for (let y = 34; y <= 60; y++) {
+      for (let x = 275; x <= 449; x++) peak = Math.max(peak, maxCh(x, y));
     }
     if (peak >= 38) {
       const thr = Math.max(30, peak * 0.52);
       let segStart = -1;
       const segs = [];
-      for (let x = 295; x <= 425; x++) {
+      for (let x = 275; x <= 449; x++) {
         let on = false;
-        for (let y = 34; y <= 72; y++) {
+        for (let y = 34; y <= 60; y++) {
           if (maxCh(x, y) >= thr) {
             on = true;
             break;
@@ -395,12 +396,12 @@ function inspectPngBuffer(pngBuf) {
           segStart = -1;
         }
       }
-      if (segStart !== -1) segs.push([segStart, 425]);
+      if (segStart !== -1) segs.push([segStart, 449]);
 
       for (const [x0, x1] of segs) {
-        let y0 = 72;
+        let y0 = 60;
         let y1 = 34;
-        for (let y = 34; y <= 72; y++) {
+        for (let y = 34; y <= 60; y++) {
           for (let x = x0; x <= x1; x++) {
             if (maxCh(x, y) >= thr) {
               if (y < y0) y0 = y;
@@ -544,6 +545,7 @@ function inspectPngBuffer(pngBuf) {
     cardBadges,
     canReforgeSafely: reforgeGoldBorder >= 6,
     rpmDangerRed,
+    lifeGainFlash: px(250, 1139).every((channel) => channel >= 235),
   };
 }
 
@@ -894,20 +896,37 @@ try {
       const shotStart = await takeStoryboardShot(cdp, 'start', 'Initial state after BUILD stamp');
       if (shotStart.info.timerText) lastObservedTimerText = shotStart.info.timerText;
 
-      // 2. Pull-and-release launch (~178 virtual px full-power pull into initial Clay Pot) + screenshot shortly after.
-      const initialPull = buildAimedPull(null, -Math.PI / 2, 178);
-      await touchDrag(cdp, page, initialPull.from, initialPull.to, 'initial_launch',
-        { steps: 3, stepMs: 8, preReleaseMs: 8 });
-      await page.waitForTimeout(110);
-      const shotLaunch = await takeStoryboardShot(cdp, 'after-launch', 'After the opening launch', await getLivePng(cdp));
-      if (shotLaunch.info.timerText) lastObservedTimerText = shotLaunch.info.timerText;
+      // Keep the original first-three filenames while capturing the held shot and its impact.
+      const initialPull = {
+        from: { x: 360, y: 714 }, to: { x: 360, y: 894 },
+      };
+      let shotAim;
+      await touchDrag(cdp, page, initialPull.from, initialPull.to, 'initial_launch', {
+        steps: 3, stepMs: 8, preReleaseMs: 55,
+        onHeld: async () => {
+          shotAim = await takeStoryboardShot(cdp, 'after-launch', 'Held opening aim before release');
+        },
+      });
 
-      // Capture one tap attempt before continuing with HUD-guided combat.
+      // Select a rendered frame during the refill flash, even when the browser runs slowly.
+      let impactFrame;
+      let latestFrame;
+      const impactDeadline = Date.now() + 1200;
+      do {
+        await page.waitForTimeout(30);
+        latestFrame = await getLivePng(cdp);
+        if (inspectPngBuffer(latestFrame).lifeGainFlash) impactFrame = latestFrame;
+        else if (impactFrame) break;
+      } while (Date.now() < impactDeadline);
+      if (!impactFrame) recordAction('opening_refill_flash_not_detected');
+      const shotImpact = await takeStoryboardShot(cdp, 'after-parry', 'Opening pot shatter and RPM refill',
+        impactFrame ?? latestFrame);
+
       await touchTap(cdp, page, COMBAT_TOUCH.x, COMBAT_TOUCH.y, 'parry_tap', 32);
       await page.waitForTimeout(90);
-      const shotParry = await takeStoryboardShot(cdp, 'after-parry', 'After the opening parry tap', await getLivePng(cdp));
-      const d12 = comparePngBuffers(shotStart.buf, shotLaunch.buf);
-      const d23 = comparePngBuffers(shotLaunch.buf, shotParry.buf);
+      await takeStoryboardShot(cdp, 'parry-attempt', 'After the opening parry tap', await getLivePng(cdp));
+      const d12 = comparePngBuffers(shotStart.buf, shotAim.buf);
+      const d23 = comparePngBuffers(shotAim.buf, shotImpact.buf);
       maxPlayFrameDiffMae = Math.max(d12.mae, d23.mae);
       animatedDuringPlay = Math.max(d12.changedPixels, d23.changedPixels) > 3 || shotStart.info.screen === 'play';
       buildState = animatedDuringPlay ? 'playable_or_animated' : 'static_placeholder';

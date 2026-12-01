@@ -65,6 +65,10 @@ var collars: Array[Sprite2D] = []
 var bridges: Array[Sprite2D] = []
 var projectile_sprites := {}
 var chevrons: Array[Sprite2D] = []
+var target_brackets: Array[Sprite2D] = []
+var aim_spark: Sprite2D
+var player_marker: Node2D
+var highlighted: Enemy
 var particle_pool: Array[Dictionary] = []
 var label_pool: Array[Dictionary] = []
 var particle_cursor := -1
@@ -185,6 +189,8 @@ func reset(sim: Sim) -> void:
 	bridges.clear()
 	projectile_sprites.clear()
 	chevrons.clear()
+	target_brackets.clear()
+	highlighted = null
 	particle_pool.clear()
 	label_pool.clear()
 	particle_cursor = -1
@@ -231,8 +237,12 @@ func reset(sim: Sim) -> void:
 	if core_sprite.texture != null:
 		core_sprite.scale = T.CORE_SIZE / core_sprite.texture.get_size()
 	top.add_child(core_sprite)
-	for index in T.AIM_COUNT:
+	for index in T.AIM_PATH_COUNT:
 		chevrons.append(sprite(dynamic, AIM_MARKER, 6, Vector2.ZERO, T.AIM_SIZE))
+	for index in 2:
+		target_brackets.append(sprite(dynamic, AIM_MARKER, 5, Vector2.ZERO))
+	aim_spark = sprite(dynamic, SPARK, 6, Vector2.ZERO, Vector2(26, 26))
+	player_marker = make_player_marker()
 	sim.impact.connect(spark)
 	sim.enemy_damaged.connect(on_enemy_damaged)
 	sim.shattered.connect(shatter)
@@ -394,27 +404,7 @@ func sync(sim: Sim, input: InputState, dt: float, topple_progress: float) -> voi
 		if ring.texture != null:
 			var pulse := 1.06 + 0.06 * sin(ring_spin * 2.0)
 			ring.scale = (T.PARRY_SIZE / ring.texture.get_size()) * pulse
-	var flash := aim_flash > 0.0
-	aim_flash = maxf(0.0, aim_flash - dt)
-	var direction := flashed_direction if flash else input.direction()
-	var pull := input.strength() if input.aiming() else 0.0
-	var step := lerpf(T.AIM_STEP_MIN, T.AIM_STEP_MAX, pull)
-	var chevron_mult := lerpf(T.AIM_SCALE_MIN, T.AIM_SCALE_MAX, pull)
-	var chevron_tint := Color("#ffe082") if pull >= T.AIM_GOLD_THRESHOLD else Color("#2ce8f5").lerp(
-		Color("#ffe082"), clampf((pull - 0.55) / 0.30, 0.0, 1.0))
-	for index in chevrons.size():
-		var item := chevrons[index]
-		item.visible = sim.phase == T.Phase.PLAY and (flash or input.aiming())
-		item.position = sim.position + direction * (T.AIM_START + index * (T.AIM_STEP if flash else step))
-		item.rotation = direction.angle() + PI / 2.0
-		if item.texture != null:
-			item.scale = (T.AIM_SIZE / item.texture.get_size()) * (1.0 if flash else chevron_mult)
-		if flash:
-			item.modulate = Color(1.0, 0.18, 0.18)
-		elif sim.launch_cd > 0.0:
-			item.modulate = Color(Color("#2ce8f5"), T.AIM_DIM)
-		else:
-			item.modulate = chevron_tint
+	sync_cues(sim, input, dt)
 	if sim.phase != T.Phase.PLAY:
 		shake_px = 0.0
 		bowl.position = T.CENTER
@@ -425,6 +415,112 @@ func sync(sim: Sim, input: InputState, dt: float, topple_progress: float) -> voi
 		bowl.position = T.CENTER + offset
 		dynamic.position = offset
 		shake_px = maxf(0.0, shake_px - T.SHAKE_DECAY * dt)
+
+func make_player_marker() -> Node2D:
+	var marker := Node2D.new()
+	marker.z_index = 6
+	dynamic.add_child(marker)
+	var points := PackedVector2Array()
+	for index in 64:
+		points.append(Vector2.from_angle(TAU * index / 64.0) * T.YOU_RING_RADIUS)
+	for width_px in [8.0, 4.0]:
+		var outline := Line2D.new()
+		outline.width = width_px
+		outline.default_color = Color.WHITE if width_px == 4.0 else Color("#100c15")
+		outline.antialiased = true
+		outline.closed = true
+		outline.points = points
+		marker.add_child(outline)
+	var tag := Label.new()
+	tag.text = "YOU"
+	tag.position = Vector2(-33, 54)
+	tag.size = Vector2(66, 36)
+	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tag.add_theme_font_size_override("font_size", 26)
+	var backing := StyleBoxFlat.new()
+	backing.bg_color = Color("#100c15")
+	backing.set_corner_radius_all(8)
+	tag.add_theme_stylebox_override("normal", backing)
+	marker.add_child(tag)
+	return marker
+
+func sync_cues(sim: Sim, input: InputState, dt: float) -> void:
+	var playing := sim.phase == T.Phase.PLAY
+	player_marker.position = top.position
+	player_marker.modulate.a = clampf((T.GUIDE_MARKER_HOLD + T.GUIDE_MARKER_FADE - sim.sim_time) / T.GUIDE_MARKER_FADE, 0.0, 1.0)
+	player_marker.visible = playing and sim.opening_assist and player_marker.modulate.a > 0.0
+	highlighted = sim.target_enemy(highlighted)
+	var aiming := playing and input.aiming()
+	var flash := playing and aim_flash > 0.0 and not aiming
+	aim_flash = maxf(0.0, aim_flash - dt) if playing else 0.0
+	var direction := flashed_direction if flash else input.direction()
+	var pull := input.strength() if aiming else 0.0
+	var marker_scale := lerpf(T.AIM_SCALE_MIN, T.AIM_SCALE_MAX, pull)
+	var tint := Color("#ffe082") if pull >= T.AIM_GOLD_THRESHOLD else Color("#2ce8f5")
+	var preview: Dictionary
+	for item in chevrons:
+		item.hide()
+	aim_spark.hide()
+	if aiming and sim.launch_cd <= 0.0:
+		preview = sim.forecast(direction, pull)
+		draw_aim_path(preview, tint, marker_scale)
+	elif flash or aiming:
+		var step := T.AIM_STEP if flash else lerpf(T.AIM_STEP_MIN, T.AIM_STEP_MAX, pull)
+		var cue_tint := Color(1.0, 0.18, 0.18) if flash else Color(Color("#2ce8f5"), T.AIM_DIM)
+		for index in T.AIM_COUNT:
+			place_chevron(chevrons[index], sim.position + direction * (T.AIM_START + index * step),
+				direction, cue_tint, T.AIM_SIZE * (1.0 if flash else marker_scale))
+	for index in target_brackets.size():
+		var bracket := target_brackets[index]
+		bracket.visible = highlighted != null
+		if highlighted != null:
+			var inward := Vector2.RIGHT if index == 0 else Vector2.LEFT
+			var size_px := clampf(highlighted.radius * 1.05, 30.0, 54.0)
+			var target_tint := Color("#ffe7a2") if preview.get("target") == highlighted else Color("#dea947")
+			place_chevron(bracket, highlighted.position - inward * (highlighted.radius + size_px * 0.45),
+				inward, target_tint, Vector2.ONE * size_px)
+
+func draw_aim_path(preview: Dictionary, tint: Color, marker_scale: float) -> void:
+	var points: PackedVector2Array = preview.points
+	var bounce_index: int = preview.bounce_index
+	var distance := 0.0
+	var marker_distance := T.AIM_START
+	var marker_index := 0
+	for index in range(1, points.size()):
+		var segment := points[index] - points[index - 1]
+		var length := segment.length()
+		if length <= 0.0:
+			continue
+		var direction := segment / length
+		var rebound := bounce_index >= 0 and index > bounce_index
+		var segment_tint := Color(tint, 0.6) if rebound else tint
+		while marker_distance <= distance + length and marker_index < chevrons.size():
+			place_chevron(chevrons[marker_index], points[index - 1] + direction * (marker_distance - distance),
+				direction, segment_tint, T.AIM_SIZE * marker_scale)
+			marker_distance += T.AIM_PATH_SPACING
+			marker_index += 1
+		distance += length
+		if index == bounce_index or (bounce_index < 0 and index == points.size() - 1):
+			if distance < T.AIM_START and distance > T.PLAYER_RADIUS + 2.0:
+				var direction_to_end := points[0].direction_to(points[index])
+				var middle := (distance + T.PLAYER_RADIUS) * 0.5
+				place_chevron(chevrons[marker_index], points[0] + direction_to_end * middle,
+					direction_to_end, tint, T.AIM_SIZE * 0.6)
+				marker_index += 1
+			if index == bounce_index:
+				aim_spark.position = preview.spark
+				aim_spark.modulate = tint
+				aim_spark.show()
+
+func place_chevron(item: Sprite2D, point: Vector2, direction: Vector2, tint: Color, dimensions: Vector2) -> void:
+	item.position = point
+	item.rotation = direction.angle() + PI / 2.0
+	item.modulate = tint
+	if item.texture != null:
+		item.scale = dimensions / item.texture.get_size()
+	item.show()
 
 func step_pools(dt: float) -> void:
 	for slot in particle_pool:

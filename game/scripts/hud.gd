@@ -51,6 +51,19 @@ var last_reforge := false
 var last_draft_core := -1
 var end_title: Label
 var end_stats: Label
+var end_reason: Label
+var goal_panel: Panel
+var goal_label: Label
+var spin_label: Label
+var low_spin_label: Label
+var gain_label: Label
+var gain_origin := Vector2.ZERO
+var gain_elapsed := 0.0
+var credited_gain := 0.0
+var play_visible := false
+var guide_hint: Panel
+var guide_hint_icon: Sprite2D
+var guide_hint_label: Label
 var end_icons: Control
 var end_seed: Label
 var share_status: Label
@@ -71,7 +84,7 @@ var parry_flash := 0.0
 var parry_pulse := 0.0
 var refund_flash := 0.0
 var player_hit_flash := 0.0
-var urgent_clock := 0.0
+var low_spin_clock := 0.0
 var hints_done := false
 var hints_suppressed := false
 var active_play_hint := -1
@@ -90,6 +103,16 @@ func configure(stamp: String, art: Art) -> void:
 	qa_label = label(self, "QA RUN", Rect2(28, 76, 168, 30), 22)
 	qa_label.modulate = GOLD
 	timer_label = label(self, "", T.TIMER_LABEL, T.TIMER_FONT, HORIZONTAL_ALIGNMENT_CENTER)
+	timer_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	timer_label.modulate = Color("#c3bacb")
+	goal_panel = Panel.new()
+	goal_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	goal_panel.position = T.GOAL_RECT.position
+	goal_panel.size = T.GOAL_RECT.size
+	goal_panel.add_theme_stylebox_override("panel", style(Color("#15111eeb"), Color.TRANSPARENT, 12, 0))
+	add_child(goal_panel)
+	goal_label = label(goal_panel, "", Rect2(Vector2.ZERO, T.GOAL_RECT.size), 36, HORIZONTAL_ALIGNMENT_CENTER)
+	goal_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	score_label = label(self, "", T.SCORE_LABEL, 24, HORIZONTAL_ALIGNMENT_RIGHT)
 	boss_label = label(self, "", Rect2(190, 20, 340, 28), 20, HORIZONTAL_ALIGNMENT_CENTER)
 	boss_label.modulate = GOLD
@@ -104,7 +127,11 @@ func configure(stamp: String, art: Art) -> void:
 	add_child(boss_bar)
 	speed_label = label(self, "", T.RPM_LABEL, 34, HORIZONTAL_ALIGNMENT_CENTER)
 	speed_label.pivot_offset = T.RPM_LABEL.size * 0.5
-	label(self, "RPM", T.RPM_UNIT_LABEL, 20, HORIZONTAL_ALIGNMENT_CENTER)
+	speed_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	spin_label = label(self, "SPIN = LIFE", T.RPM_UNIT_LABEL, 24, HORIZONTAL_ALIGNMENT_CENTER)
+	spin_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	low_spin_label = label(self, "LOW SPIN", T.LOW_SPIN_RECT, 22)
+	low_spin_label.modulate = RED
 	overdrive_label = label(self, "OVERDRIVE!", T.OVERDRIVE_LABEL, 30, HORIZONTAL_ALIGNMENT_CENTER)
 	overdrive_label.modulate = GOLD
 	launch_label = label(self, "LAUNCH", T.LAUNCH_LABEL, 24, HORIZONTAL_ALIGNMENT_CENTER)
@@ -117,6 +144,15 @@ func configure(stamp: String, art: Art) -> void:
 	play_hint = combat_hint.panel
 	play_hint_icon = combat_hint.icon
 	play_hint_label = combat_hint.label
+	var opening_hint := make_hint_banner(self, T.GUIDE_PROMPT_RECT, 22)
+	guide_hint = opening_hint.panel
+	guide_hint_icon = opening_hint.icon
+	guide_hint_label = opening_hint.label
+	set_hint_visual(guide_hint_icon, guide_hint_label, 0, art)
+	guide_hint_label.text = "DRAG BACK AND RELEASE TO SMASH IT"
+	gain_label = label(self, "", Rect2(0, 0, 220, 46), 34, HORIZONTAL_ALIGNMENT_CENTER)
+	gain_label.modulate = CYAN
+	gain_label.z_index = 1
 
 	draft = overlay()
 	draft_title = label(draft, "", T.DRAFT_TITLE, 34, HORIZONTAL_ALIGNMENT_CENTER)
@@ -160,7 +196,9 @@ func configure(stamp: String, art: Art) -> void:
 	end_core_info = label(end_cores, "", T.END_CORE_INFO, 17, HORIZONTAL_ALIGNMENT_CENTER)
 	end_title = label(end_screen, "", T.END_TITLE, 50, HORIZONTAL_ALIGNMENT_CENTER)
 	end_title.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	end_stats = label(end_screen, "", T.END_STATS, 25, HORIZONTAL_ALIGNMENT_CENTER)
+	end_reason = label(end_screen, "", T.END_REASON_RECT, 24, HORIZONTAL_ALIGNMENT_CENTER)
+	end_stats = label(end_screen, "", T.END_STATS, 22, HORIZONTAL_ALIGNMENT_CENTER)
+	end_stats.add_theme_constant_override("line_spacing", -4)
 	end_icons = Control.new()
 	end_icons.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	end_screen.add_child(end_icons)
@@ -208,7 +246,9 @@ func make_hint_banner(parent: Node, bounds: Rect2, font_size: int) -> Dictionary
 	return {"panel": panel, "icon": icon, "label": text_lbl}
 
 func reset(completed_hints := false, suppress_hints := false) -> void:
-	urgent_clock = 0.0
+	low_spin_clock = 0.0
+	credited_gain = 0.0
+	gain_label.hide()
 	parry_flash = 0.0
 	parry_pulse = 0.0
 	refund_flash = 0.0
@@ -251,18 +291,41 @@ func on_launch_refunded(_point: Vector2) -> void:
 func on_player_hit(_point: Vector2, _loss: float) -> void:
 	player_hit_flash = T.PLAYER_HIT_FLASH_TIME
 
+func on_kill_gain(point: Vector2, credited: float) -> void:
+	credited_gain += credited
+	gain_elapsed = 0.0
+	gain_origin = get_global_transform().affine_inverse() * point
+
+func sync_life(dt: float) -> void:
+	low_spin_clock = fposmod(low_spin_clock + dt, 1.0) if low_spin_label.visible else 0.0
+	if not play_visible or gain_elapsed >= T.GAIN_START_HOLD + T.GAIN_FLIGHT + T.GAIN_END_HOLD:
+		credited_gain = 0.0
+	gain_label.visible = credited_gain > 0.0
+	if gain_label.visible:
+		var destination := Vector2(T.LIFE_RECT.position.x + rpm_fraction * T.LIFE_RECT.size.x,
+			T.LIFE_RECT.position.y - gain_label.size.y * 0.5 - 4.0)
+		var flight := smoothstep(T.GAIN_START_HOLD, T.GAIN_START_HOLD + T.GAIN_FLIGHT, gain_elapsed)
+		gain_label.text = "+%d RPM" % roundi(credited_gain)
+		gain_label.position = gain_origin.lerp(destination, flight) - gain_label.size * 0.5
+		gain_elapsed += dt
+
 func sync(sim: Sim, dt: float, guard: float, art: Art) -> void:
 	var remaining := maxi(0, T.WAVE_TIME - int(sim.stage_ticks / float(T.HZ)))
 	wave_label.text = "%s %d/%d" % ["BOSS" if sim.boss_active else "BOWL", sim.wave + 1, T.WAVE_COUNT]
-	timer_label.text = clock_text(remaining)
-	timer_label.modulate = Color.WHITE
-	if remaining < T.URGENT_TIME:
-		urgent_clock += dt
-		timer_label.modulate = Color.WHITE.lerp(RED, 0.65 + sin(urgent_clock * TAU) * 0.35)
+	timer_label.text = "BOSS IN " + clock_text(remaining)
+	play_visible = sim.phase == T.Phase.PLAY
+	goal_panel.visible = play_visible
+	goal_label.text = ("DEFEAT BOTH BOSSES" if sim.wave == 2 else "DEFEAT THE BOSS") if sim.boss_active else "SMASH ENEMIES TO KEEP SPINNING"
 	score_label.text = "KILLS  %d\nPEAK  %d" % [sim.kills, roundi(sim.peak)]
 	speed_label.text = str(roundi(sim.rpm))
-	overdrive_label.visible = sim.rpm >= T.OVERDRIVE_RPM
-	rpm_color = GOLD if overdrive_label.visible else (RED if sim.rpm < T.DANGER_RPM else CYAN)
+	overdrive_label.visible = play_visible and sim.rpm > T.OVERDRIVE_RPM
+	rpm_color = GOLD if sim.rpm > T.OVERDRIVE_RPM else (RED if sim.rpm <= T.DANGER_RPM else CYAN)
+	low_spin_label.visible = play_visible and rpm_color == RED
+	speed_label.visible = sim.phase != T.Phase.END
+	spin_label.visible = play_visible
+	speed_label.visible = sim.phase != T.Phase.END
+	launch_label.visible = play_visible
+	parry_label.visible = play_visible
 	player_hit_flash = maxf(0.0, player_hit_flash - dt)
 	parry_pulse = maxf(0.0, parry_pulse - dt)
 	refund_flash = maxf(0.0, refund_flash - dt)
@@ -277,6 +340,7 @@ func sync(sim: Sim, dt: float, guard: float, art: Art) -> void:
 		launch_label.text = "LAUNCH"
 		launch_label.modulate = Color.WHITE
 	rpm_fraction = sim.rpm / T.MAX_RPM
+	sync_life(dt)
 	launch_fraction = 1.0 - sim.launch_cd / sim.max_launch_cd()
 	parry_fraction = 1.0 - sim.parry_cd / T.PARRY_COOLDOWN
 	var dim := parry_flash > 0.0
@@ -291,7 +355,7 @@ func sync(sim: Sim, dt: float, guard: float, art: Art) -> void:
 	var show_top := not draft.visible and sim.phase != T.Phase.END
 	wave_label.visible = show_top
 	qa_label.visible = sim.qa_run and show_top
-	timer_label.visible = show_top and not sim.boss_active
+	timer_label.visible = play_visible and not sim.boss_active
 	score_label.visible = show_top
 	boss_label.visible = show_top and sim.boss_active
 	boss_bar.visible = boss_label.visible
@@ -310,6 +374,7 @@ func sync(sim: Sim, dt: float, guard: float, art: Art) -> void:
 	if sim.phase == T.Phase.END and not end_screen.visible:
 		end_screen.show()
 		end_title.text = result_title(sim)
+		end_reason.text = result_reason(sim)
 		end_seed.text = "%sSEED  %d" % ["QA RUN  |  " if sim.qa_run else "", sim.run_seed]
 		var web_result := OS.has_feature("web") and not sim.qa_run
 		share_card.visible = web_result
@@ -330,6 +395,11 @@ func sync(sim: Sim, dt: float, guard: float, art: Art) -> void:
 	queue_redraw()
 
 func sync_hints(sim: Sim, dt: float, art: Art) -> void:
+	guide_hint.visible = sim.phase == T.Phase.PLAY and sim.guide_pending
+	if guide_hint.visible:
+		play_hint.hide()
+		draft_hint.hide()
+		return
 	if sim.phase == T.Phase.DRAFT:
 		if hint2_triggered:
 			hint2_dismissed = true
@@ -345,7 +415,8 @@ func sync_hints(sim: Sim, dt: float, art: Art) -> void:
 		active_play_hint = -1
 		play_hint.hide()
 		return
-	var want_hint1 := sim.launches == 0 and (not hints_done or sim.sim_time >= T.HINT_IDLE_TIME)
+	var want_hint1 := sim.opening_idle_nudge and not sim.boss_active and (
+		sim.launches == 0 and sim.sim_time >= T.HINT_IDLE_TIME)
 	if want_hint1:
 		active_play_hint = 0
 		play_hint_fade = T.HINT_FADE_TIME
@@ -368,6 +439,8 @@ func sync_hints(sim: Sim, dt: float, art: Art) -> void:
 				play_hint.modulate.a = 1.0
 				play_hint.show()
 				return
+	if active_play_hint == 0:
+		active_play_hint = -1
 	if active_play_hint >= 0:
 		play_hint_fade = maxf(0.0, play_hint_fade - dt)
 		if play_hint_fade <= 0.0:
@@ -449,6 +522,13 @@ func set_card_ready(ready: bool) -> void:
 static func result_title(sim: Sim) -> String:
 	return "GAUNTLET CLEARED!" if sim.won else "TOPPLED!"
 
+static func result_reason(sim: Sim) -> String:
+	if sim.won:
+		return "YOU DEFEATED ALL 3 BOSS ENCOUNTERS."
+	if sim.boss_active:
+		return "RPM HIT 0 DURING THE BOWL %d BOSS FIGHT." % (sim.wave + 1)
+	return "RPM HIT 0 BEFORE THE BOWL %d BOSS." % (sim.wave + 1)
+
 func parry_feedback(result: StringName, _point: Vector2) -> void:
 	if result == &"cooldown":
 		parry_flash = T.PARRY_DIM_TIME
@@ -456,11 +536,17 @@ func parry_feedback(result: StringName, _point: Vector2) -> void:
 		parry_pulse = T.PARRY_PULSE_TIME
 
 func _draw() -> void:
-	var end := T.GAUGE_START + T.GAUGE_SWEEP
-	draw_arc(T.GAUGE_CENTER, T.GAUGE_RADIUS, T.GAUGE_START, end, T.GAUGE_POINTS, TRACK, T.GAUGE_STROKE, true)
+	if not play_visible:
+		return
+	draw_rect(T.LIFE_RECT, TRACK)
 	if rpm_fraction > 0.0:
-		draw_arc(T.GAUGE_CENTER, T.GAUGE_RADIUS, T.GAUGE_START,
-			T.GAUGE_START + T.GAUGE_SWEEP * rpm_fraction, T.GAUGE_POINTS, rpm_color, T.GAUGE_STROKE, true)
+		draw_rect(Rect2(T.LIFE_RECT.position, Vector2(T.LIFE_RECT.size.x * rpm_fraction, T.LIFE_RECT.size.y)), rpm_color)
+	var outline := TRACK.lightened(0.35)
+	if low_spin_label.visible:
+		outline = TRACK.lerp(RED, 0.55 + 0.45 * cos(low_spin_clock * TAU))
+	if credited_gain > 0.0 and gain_elapsed <= T.GAIN_FLASH:
+		outline = Color.WHITE
+	draw_rect(T.LIFE_RECT.grow(1.0), outline, false, 2.0)
 	draw_pill(T.LAUNCH_PILL, launch_fraction, pill_ready)
 	draw_pill(T.PARRY_PILL, parry_fraction, pill_dimmed if parry_flash > 0.0 else pill_ready)
 
