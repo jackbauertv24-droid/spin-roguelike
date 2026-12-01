@@ -29,12 +29,17 @@ task Q '{"id":"Q","title":"qa","agent":"shell","role":"qa","fallback":null,"deps
    "fixCommand":"echo fixed > reports/QF.md; '"$RES"'",
    "recheckCommand":"printf \"| item | **PASS** |\\n\" > reports/QR.md; '"$RES"'"},
  "command":"printf \"| a | **PASS** |\\n| b | **FAIL** | button dead |\\n| c | **NOT OBSERVED** |\\n\" > reports/Q.md; '"$RES"'"}'
+printf '#!/bin/sh\nmkdir -p scratch && printf %s \x27{"status":"blocked","summary":"no access","claims":[]}\x27 > scratch/result.json\n' > "$T/blocked.sh"
+task K '{"id":"K","title":"blocked","agent":"shell","role":"eng","fallback":null,"allowed":["reports/K.md"],"deliverables":["reports/K.md"],"gates":["result-json"],"command":"echo k > reports/K.md; sh '"$T"'/blocked.sh"}'
+task V '{"id":"V","title":"qa-cov","agent":"shell","role":"qa","fallback":null,"allowed":["reports/V.md"],"deliverables":["reports/V.md"],"gates":["result-json"],
+ "qa":{"report":"reports/V.md","coverageCommand":"printf \"| a | **PASS** |\\n\" > reports/VC.md; '"$RES"'"},
+ "command":"printf \"| a | **PASS** |\\n| b | **NOT OBSERVED** |\\n| c | **NOT OBSERVED** |\\n\" > reports/V.md; '"$RES"'"}'
 git add tasks && git commit -q -m tasks && git push -q
 # L: lock — two runners for the same task at once; one must SKIP.
 task L '{"id":"L","title":"lock","agent":"shell","role":"eng","fallback":null,"allowed":["reports/L.md"],"deliverables":["reports/L.md"],"gates":["result-json"],"command":"sleep 3; echo l > reports/L.md; '"$RES"'"}'
 git add tasks && git commit -q -m lock && git push -q
 node tools/pipeline.mjs run L > /dev/null 2>&1 & sleep 0.5; node tools/pipeline.mjs run L > /dev/null 2>&1; wait
-node tools/pipeline.mjs run A B C D E Q > /dev/null 2>&1
+node tools/pipeline.mjs run A B C D E Q K V > /dev/null 2>&1
 D="$T/runs/digest.log"; pass=0; fail=0
 chk() { if grep -qE "$2" "$D"; then echo "PASS $1"; pass=$((pass+1)); else echo "FAIL $1 (expected /$2/)"; fail=$((fail+1)); fi; }
 chk "plain task merges"            ' A MERGED'
@@ -51,6 +56,9 @@ chk "fix task merges"              ' QF MERGED'
 chk "re-check merges"              ' QR MERGED'
 chk "duplicate runner skipped"     ' L SKIP already running'
 chk "locked task still merges"     ' L MERGED'
+chk "agent blocked -> escalate"    ' K ESCALATE agent reported blocked: no access'
+chk "low coverage queues re-check" ' V QA-COVERAGE 2/3 not observed -> queued VC'
+chk "coverage re-check merges"     ' VC MERGED'
 grep -q 'resume=$' "$T/repo/reports/D.md" 2>/dev/null || (cd "$T/repo" && git pull -q && grep -q 'resume=$' reports/D.md) && { echo "PASS capped session not resumed"; pass=$((pass+1)); } || { echo "FAIL capped session was resumed"; fail=$((fail+1)); }
 echo "pipeline self-test: $pass passed, $fail failed  (workdir $T)"
 [ $fail -eq 0 ]

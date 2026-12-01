@@ -1,0 +1,30 @@
+{
+  "id": "T29C",
+  "title": "Coverage re-check for T29",
+  "agent": "codex",
+  "role": "qa",
+  "session": "fresh",
+  "milestone": "M5",
+  "deps": [],
+  "allowed": [
+    "tools/playtest.mjs",
+    "reports/T29-m5-qa.md",
+    "docs/roles/qa.md",
+    "reports/T29C.md"
+  ],
+  "deliverables": [
+    "reports/T29C.md"
+  ],
+  "gates": [
+    "result-json"
+  ],
+  "qa": {
+    "report": "reports/T29C.md",
+    "fixGates": [
+      "result-json",
+      "ci"
+    ],
+    "round": "coverage"
+  },
+  "generatedFrom": "T29"
+}

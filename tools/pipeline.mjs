@@ -167,6 +167,17 @@ function qaFollowUp(spec) {
   const rows = fs.readFileSync(rep, 'utf8').split('\n').filter(l => l.startsWith('|'));
   const fails = rows.filter(l => /\*\*FAIL\*\*/i.test(l)), unseen = rows.filter(l => /\*\*NOT OBSERVED\*\*/i.test(l));
   if (unseen.length) log(`${spec.id} COVERAGE ${unseen.length} item(s) NOT OBSERVED in ${spec.qa.report}`);
+  const ratio = rows.length ? unseen.length / (fails.length + unseen.length + rows.filter(l => /\*\*PASS\*\*/i.test(l)).length || 1) : 0;
+  if (!fails.length && unseen.length && ratio > (spec.qa.maxUnobserved ?? 0.25) && spec.qa.round !== 'recheck' && spec.qa.round !== 'coverage') {
+    const cId = `${spec.id}C`, list = unseen.map(l => '- ' + l.replace(/\s+/g, ' ').slice(0, 400)).join('\n');
+    const c = { ...spec, id: cId, title: `Coverage re-check for ${spec.id}`, deps: [], session: 'fresh', qa: { ...spec.qa, report: `reports/${cId}.md`, round: 'coverage' },
+      allowed: [...new Set([...(spec.allowed || []), `reports/${cId}.md`])], deliverables: [`reports/${cId}.md`], generatedFrom: spec.id };
+    delete c.briefText; if (/^shell/.test(spec.agent)) c.command = spec.qa.coverageCommand;
+    const md = `# ${cId} — Cover the items ${spec.id} could not observe (QA)\n\nThese acceptance items were NOT OBSERVED:\n${list}\n\nFor EACH item, drive the live build yourself (use the QA URL hooks, targeted touch input, page reloads and storage reads as needed) and capture the screenshot or log that proves it. Do not rely on CI storyboards. Write reports/${cId}.md with the same table format (**PASS** / **FAIL** / **NOT OBSERVED** + proof). Keep NOT OBSERVED only for items that are genuinely impossible to observe in a browser, and say why.\n`;
+    fs.writeFileSync(path.join(REPO, 'tasks', cId + '.json'), JSON.stringify(c, null, 2)); fs.writeFileSync(path.join(REPO, 'tasks', cId + '.md'), md);
+    sh(`git add tasks/${cId}.* && git commit -q -m ${JSON.stringify(`Pipeline: coverage re-check ${cId} (${unseen.length} items not observed in ${spec.id})\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`)} && git push -q`);
+    log(`${spec.id} QA-COVERAGE ${unseen.length}/${rows.length} not observed -> queued ${cId}`); return [cId];
+  }
   if (!fails.length || spec.qa.round === 'recheck') { if (fails.length) log(`${spec.id} QA-STILL-FAILING ${fails.length} item(s) after one fix round — needs a decision`); return []; }
   const fixId = `${spec.id}F`, reId = `${spec.id}R`, list = fails.map(l => '- ' + l.replace(/\s+/g, ' ').slice(0, 600)).join('\n');
   const fix = { id: fixId, title: `Fix QA failures from ${spec.id}`, agent: spec.qa.fixAgent || 'codex', role: 'engineer', session: 'resume', milestone: spec.milestone,
@@ -207,8 +218,10 @@ async function runTask(id) {
     let sid = recordSession(spec, role, runDir, !!resume);
     let v = verify(spec, wt, runDir);
     if (!v.pass && (q = quotaHit(runDir))) { markQuota(spec.agent, q); setState(id, { status: 'escalated' }); log(`${id} ESCALATE quota exhausted for ${spec.agent} and no fallback left`); return; }
+    const res0 = rd(path.join(wt, 'scratch/result.json'), {});
+    if (!v.pass && res0.status === 'blocked') { setState(id, { status: 'escalated' }); log(`${id} ESCALATE agent reported blocked: ${String(res0.summary || '').slice(0, 300)}`); return; }
     if (!v.pass && sid) { log(`${id} RETRY ${v.digest}`);
-      await runAgent(spec, wt, runDir, `The automatic gates FAILED for your task:\n${v.digest}\nFix exactly these problems in ${wt} (see scratch/verify.json for details), keep everything else, then update scratch/result.json.`, /^shell/.test(spec.agent) ? sid : sid);
+      await runAgent(spec, wt, runDir, `The automatic gates FAILED for your task:\n${v.digest}\nFix exactly these problems in ${wt} (see scratch/verify.json for details), keep everything else, then update scratch/result.json. Do not mark the task done unless the work itself is done; if you cannot do it, keep status "blocked" and say why.`, /^shell/.test(spec.agent) ? sid : sid);
       recordSession(spec, role, runDir, true); v = verify(spec, wt, runDir); }
     if (!v.pass) { setState(id, { status: 'escalated' }); log(`${id} ESCALATE ${v.digest}`); return; }
     const touchesBuild = (spec.allowed || []).some(a => !/^(docs|reports|tasks)\//.test(a) && !/\.md$/.test(a));
