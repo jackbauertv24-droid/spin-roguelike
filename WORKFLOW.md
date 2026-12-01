@@ -77,6 +77,22 @@ runs in CI on every push):
 Every agent ends by writing `scratch/result.json` (status, summary, claims with evidence). Gates verify what can be
 checked by machine; the owner's play of each milestone build covers the rest.
 
+## 4d. Testing policy (12-01): cheapest test that can catch the defect, only when the change can cause it
+
+| Layer | Cost | Runs |
+|---|---|---|
+| Static gates (scope, public content, deliverables, PNG checks, result.json) | ~0, local | every task, before anything else |
+| Unit tests + balance simulation (deterministic) | ~25 s | every build-affecting task, on its branch in GitHub Actions (merge gate) |
+| Smoke test (boots in a phone browser, no errors) | ~15 s with cached browser | same, branch gate |
+| Play-test storyboard (scripted touch play) | ~2.5 min | once per merge to main (deploy evidence), not on task branches |
+| LLM QA agent | 0.2–1.5M tokens | once per milestone against its acceptance list; follow-ups re-check only FAIL rows |
+| Owner plays | human time | real milestones only |
+
+- Docs, reports and task files never trigger a game build (`paths-ignore`); docs-only tasks skip the CI gate.
+- Merge gates run in GitHub Actions, not on the coordinator machine, so no local toolchain is needed.
+- Measured 12-01: a full CI run took ~4.3 min, of which ~60% was the play-test storyboard and ~25% installing the
+  browser; Actions minutes are free for public repos, so the real costs are latency and LLM QA tokens.
+
 ## 4a. Agent sessions (hybrid, adopted 12-01)
 
 - **One persistent session per role per milestone.** Follow-up tasks for the same role resume that role's session

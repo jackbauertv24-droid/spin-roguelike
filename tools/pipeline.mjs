@@ -211,7 +211,9 @@ async function runTask(id) {
       await runAgent(spec, wt, runDir, `The automatic gates FAILED for your task:\n${v.digest}\nFix exactly these problems in ${wt} (see scratch/verify.json for details), keep everything else, then update scratch/result.json.`, /^shell/.test(spec.agent) ? sid : sid);
       recordSession(spec, role, runDir, true); v = verify(spec, wt, runDir); }
     if (!v.pass) { setState(id, { status: 'escalated' }); log(`${id} ESCALATE ${v.digest}`); return; }
-    if ((spec.gates || []).includes('ci')) {
+    const touchesBuild = (spec.allowed || []).some(a => !/^(docs|reports|tasks)\//.test(a) && !/\.md$/.test(a));
+    if ((spec.gates || []).includes('ci') && !touchesBuild) log(`${id} CI-SKIP docs-only task (CI ignores these paths)`);
+    if ((spec.gates || []).includes('ci') && touchesBuild) {
       log(`${id} CI-WAIT local gates passed; waiting for GitHub Actions on ${branch}`);
       let c = await ciGate(spec, wt, branch);
       if (!c.pass && sid) { log(`${id} RETRY ${c.digest}`);
