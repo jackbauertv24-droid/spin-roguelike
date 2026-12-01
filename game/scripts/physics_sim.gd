@@ -2,6 +2,7 @@ extends RefCounted
 
 const T := preload("res://scripts/tuning.gd")
 const Enemy := preload("res://scripts/enemy.gd")
+const NO_WEAPON := -1
 
 signal impact(point: Vector2)
 signal damage_popup(point: Vector2, amount: float, overdrive: bool)
@@ -26,6 +27,7 @@ var wave := 0
 var ticks := 0
 var sim_time := 0.0
 var launch_cd := 0.0
+var weapon_reward_time := 0.0
 var parry_cd := 0.0
 var parry_active := 0.0
 var hitstop := 0.0
@@ -69,6 +71,7 @@ func launch(direction: Vector2, strength: float) -> bool:
 		return false
 	velocity = direction * launch_speed(rpm, strength)
 	launch_cd = T.LAUNCH_COOLDOWN
+	weapon_reward_time = T.ACTIVE_WEAPON_REWARD_WINDOW
 	return true
 
 func tap() -> void:
@@ -109,6 +112,7 @@ func frame(delta: float) -> void:
 	for index in T.SUBSTEPS:
 		sim_time += dt
 		launch_cd = countdown(launch_cd, dt)
+		weapon_reward_time = countdown(weapon_reward_time, dt)
 		parry_cd = countdown(parry_cd, dt)
 		contact_iframe = countdown(contact_iframe, dt)
 		var previous_parry := parry_active
@@ -186,7 +190,7 @@ func check_weapons(dt: float) -> void:
 				continue
 			enemy.blade_cd[slot] = T.BLADE_COOLDOWN[kind]
 			enemy.velocity = normal_between(position, enemy.position) * float(T.BLADE_KICK[kind])
-			hurt(enemy, weapon_damage(kind), kind == T.Weapon.SCYTHE)
+			hurt(enemy, weapon_damage(kind), kind)
 
 func weapon_damage(kind: int) -> float:
 	return (T.WEAPON_BASE + T.WEAPON_RPM * rpm) * float(T.WEAPON_MULT[kind])
@@ -206,7 +210,7 @@ func zap(slot: int, tip: Vector2) -> void:
 			T.TESLA_PERIOD_MIN, T.TESLA_PERIOD_MAX)
 		nearest.apply_slow()
 		lightning.emit(tip, nearest.position)
-		hurt(nearest, weapon_damage(T.Weapon.TESLA))
+		hurt(nearest, weapon_damage(T.Weapon.TESLA), T.Weapon.TESLA)
 
 static func normal_between(a: Vector2, b: Vector2) -> Vector2:
 	return Vector2.UP if a == b else a.direction_to(b)
@@ -242,7 +246,7 @@ static func clash_kick(motion: Vector2, outward: Vector2, minimum: float) -> Vec
 	var along := motion.dot(outward)
 	return motion + outward * (maxf(minimum, -along * T.CLASH_RESTITUTION) - along) if along < minimum else motion
 
-func hurt(enemy: Enemy, damage: float, scythe := false) -> bool:
+func hurt(enemy: Enemy, damage: float, weapon := NO_WEAPON) -> bool:
 	enemy.hp -= damage
 	damage_popup.emit(enemy.position, damage, rpm >= T.OVERDRIVE_RPM)
 	impact.emit(enemy.position)
@@ -252,7 +256,12 @@ func hurt(enemy: Enemy, damage: float, scythe := false) -> bool:
 	shattered.emit(enemy.kind, enemy.position)
 	kills += 1
 	launch_cd = 0.0
-	change_rpm(float(T.ENEMY_REWARD[enemy.kind]) + (T.SCYTHE_BONUS if scythe else 0.0))
+	var reward := float(T.ENEMY_REWARD[enemy.kind])
+	if weapon == T.Weapon.SCYTHE:
+		reward += T.SCYTHE_BONUS
+	if weapon != NO_WEAPON and weapon_reward_time == 0.0:
+		reward *= T.PASSIVE_WEAPON_REWARD_MULT
+	change_rpm(reward)
 	return true
 
 func push_pairs() -> void:
@@ -318,13 +327,14 @@ func spawn(kind: int) -> void:
 				saws += 1
 		if saws >= T.SAW_CAP:
 			return
+	var ring := minf(T.SPAWN_RING, T.BOWL_RADIUS - float(T.ENEMY_RADIUS[kind]))
 	var offset := position - T.CENTER
 	var distance := offset.length()
 	var heading := rng.randf_range(0.0, TAU)
-	if distance > T.SPAWN_RING - T.SPAWN_DISTANCE:
+	if distance > ring - T.SPAWN_DISTANCE:
 		# Sample only the part of the ring outside the player's exclusion circle.
-		var cosine := (distance * distance + T.SPAWN_RING * T.SPAWN_RING
-			- T.SPAWN_DISTANCE * T.SPAWN_DISTANCE) / (2.0 * distance * T.SPAWN_RING)
+		var cosine := (distance * distance + ring * ring
+			- T.SPAWN_DISTANCE * T.SPAWN_DISTANCE) / (2.0 * distance * ring)
 		var excluded := acos(clampf(cosine, -1.0, 1.0))
 		heading = offset.angle() + rng.randf_range(excluded, TAU - excluded)
-	enemies.append(Enemy.new(kind, T.CENTER + Vector2.from_angle(heading) * T.SPAWN_RING))
+	enemies.append(Enemy.new(kind, T.CENTER + Vector2.from_angle(heading) * ring))

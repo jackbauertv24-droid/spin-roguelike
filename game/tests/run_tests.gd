@@ -4,6 +4,7 @@ const T := preload("res://scripts/tuning.gd")
 const Sim := preload("res://scripts/physics_sim.gd")
 const Enemy := preload("res://scripts/enemy.gd")
 const Gesture := preload("res://scripts/input_controller.gd")
+const Balance := preload("res://tests/balance_sim.gd")
 const Main := preload("res://scenes/main.tscn")
 const DT := 1.0 / T.HZ
 
@@ -20,6 +21,8 @@ func run() -> void:
 	test_weapons()
 	test_spawns_and_waves()
 	test_scene_flow()
+	test_balance()
+	test_idle_after_drafts()
 	print("M1 tests: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -69,9 +72,20 @@ func test_launch_and_bounce() -> void:
 	expect(Sim.body_damage(3500.0, Sim.launch_speed(3500.0, 1.0)) == 81.0, "full starting launch deals 81 damage on immediate impact")
 	expect(sim.launch(Vector2.RIGHT, 1.0) and not sim.launch(Vector2.RIGHT, 1.0), "launch starts cooldown")
 	sim.frame(DT)
-	expect(sim.kills == 1 and sim.enemies.is_empty(), "starting full launch shatters a 55 HP pot")
+	expect(sim.kills == 1 and sim.enemies.is_empty(), "starting full launch shatters a nearby Pot")
 	expect(sim.launch_cd == 0.0 and sim.launch(Vector2.UP, 1.0), "kill makes launch immediately available")
 	expect(is_equal_approx(sim.rpm, 3850.0 - 140.0 * DT), "shatter-through grants RPM and skips contact damage")
+	sim = fresh()
+	pot = Enemy.new(T.Enemy.POT, T.CENTER + Vector2.UP * T.INITIAL_RING)
+	pot.age = T.SPAWN_GRACE
+	sim.enemies.append(pot)
+	sim.launch(Vector2.UP, 1.0)
+	for tick in T.HZ:
+		sim.frame(DT)
+		if pot.hp < T.ENEMY_HP[T.Enemy.POT]:
+			break
+	expect(sim.kills == 1 and sim.launch_cd == 0.0,
+		"starting full launch from center shatters a Pot at the initial spawn radius")
 	var wall := Sim.bounce(T.CENTER + Vector2(320, 0), Vector2(500, 17), 38.0, 0.82)
 	expect(is_equal_approx(wall[0].distance_to(T.CENTER) + 38.0, 296.0), "wall clamps the full player circle")
 	expect(wall[1].is_equal_approx(Vector2(-410, 17)), "wall reflects normal velocity and keeps tangent")
@@ -124,10 +138,23 @@ func test_weapons() -> void:
 		pot.age = T.SPAWN_GRACE
 		sim.enemies.append(pot)
 		sim.add_weapon(kind)
-		sim.launch_cd = 0.5
+		sim.launch(Vector2.UP, 1.0)
 		sim.check_weapons(DT)
 		var bonus := 120.0 if kind == T.Weapon.SCYTHE else 0.0
 		expect(sim.kills == 1 and sim.launch_cd == 0.0 and sim.rpm == 3850.0 + bonus, "weapon %d kills, awards RPM and refunds launch" % kind)
+		sim.frame(DT)
+		sim.enemies.clear()
+		for tick in ceili(T.ACTIVE_WEAPON_REWARD_WINDOW * T.HZ):
+			sim.frame(DT)
+		pot.hp = 1.0
+		pot.position = sim.position + sim.socket_direction(0) * float(T.WEAPON_OFFSET[kind])
+		pot.blade_cd[0] = 0.0
+		sim.enemies.append(pot)
+		var rpm := sim.rpm
+		sim.check_weapons(DT)
+		expect(sim.kills == 2 and is_equal_approx(sim.rpm - rpm,
+			(350.0 + bonus) * T.PASSIVE_WEAPON_REWARD_MULT),
+			"weapon %d awards reduced RPM after the window expires" % kind)
 	var tesla := fresh()
 	var near := Enemy.new(T.Enemy.SAW, T.CENTER + Vector2(150, 0))
 	var far := Enemy.new(T.Enemy.SAW, T.CENTER + Vector2(170, 0))
@@ -176,7 +203,8 @@ func test_spawns_and_waves() -> void:
 	expect(sim.enemies.size() == 14, "global enemy cap")
 	var legal := true
 	for enemy in sim.enemies:
-		legal = legal and is_equal_approx(enemy.position.distance_to(T.CENTER), 256.0)
+		var ring := minf(T.SPAWN_RING, T.BOWL_RADIUS - enemy.radius)
+		legal = legal and is_equal_approx(enemy.position.distance_to(T.CENTER), ring)
 		legal = legal and enemy.position.distance_to(sim.position) >= 140.0 and enemy.spawning()
 	expect(legal, "spawn ring, player exclusion and spawn grace")
 
@@ -250,3 +278,51 @@ func mouse_button(button: MouseButton, down: bool) -> void:
 	event.global_position = event.position
 	Input.parse_input_event(event)
 	Input.flush_buffered_events()
+
+func test_balance() -> void:
+	var idle_defeats := 0
+	var active_wins := 0
+	var late_overdrive := 0
+	for row in Balance.run():
+		expect(row.finished, "balance run reached victory or defeat")
+		if row.active:
+			expect(row.launches > 0, "active bot launched")
+			active_wins += int(row.survived)
+			if row.first_overdrive_wave >= 2:
+				late_overdrive += 1
+		else:
+			expect(row.peak < T.OVERDRIVE_RPM and row.overdrive == 0.0, "idle bot never reaches Overdrive")
+			idle_defeats += int(not row.survived and row.elapsed < T.WAVE_TIME * T.WAVE_COUNT)
+	expect(idle_defeats * 2 > Balance.SEEDS.size(), "idle topples before 90 seconds in most seeds")
+	expect(active_wins * 2 > Balance.SEEDS.size(), "active bot wins in most seeds")
+	expect(late_overdrive > 0, "active play can first reach Overdrive during waves 2–3")
+
+	var sim := fresh()
+	var saw := Enemy.new(T.Enemy.SAW, T.CENTER + Vector2(110, 0))
+	saw.age = T.SPAWN_GRACE
+	saw.velocity = Vector2.LEFT * T.SAW_LUNGE
+	sim.enemies.append(saw)
+	expect(Balance.drive(sim) and sim.parry_active == T.PARRY_WINDOW,
+		"active policy launches and taps against a nearby incoming Saw")
+	for frame in ceili(T.PARRY_WINDOW * T.HZ):
+		sim.frame(DT)
+	expect(sim.parries == 1, "active policy parries the incoming Saw in a controlled encounter")
+
+func test_idle_after_drafts() -> void:
+	for draft in range(1, T.WAVE_COUNT):
+		var defeats := 0
+		for seed in Balance.SEEDS:
+			var sim := Sim.new(seed)
+			sim.enemies.clear()
+			# Stage a starting-RPM draft entry with the normal starter and earlier picks.
+			for wave in draft:
+				sim.ticks = (wave + 1) * T.WAVE_TIME * T.HZ
+				sim.phase = T.Phase.DRAFT
+				sim.rpm = T.START_RPM
+				sim.pick(T.Weapon.CLEAVER)
+			var row := Balance.finish(sim, false)
+			expect(row.finished and row.peak < T.OVERDRIVE_RPM,
+				"idle after draft %d never reaches Overdrive (seed %d)" % [draft, seed])
+			defeats += int(row.finished and not row.survived)
+		print("Idle after draft %d: %d/%d toppled" % [draft, defeats, Balance.SEEDS.size()])
+		expect(defeats * 2 > Balance.SEEDS.size(), "idle after draft %d topples in most seeds" % draft)
