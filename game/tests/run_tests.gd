@@ -20,6 +20,8 @@ func run() -> void:
 	test_parry()
 	test_weapons()
 	test_spawns_and_waves()
+	test_hazards()
+	test_boss_mechanics()
 	test_builds()
 	test_new_weapons()
 	test_alloy_effects()
@@ -27,7 +29,7 @@ func run() -> void:
 	test_draft_badges()
 	test_balance()
 	test_idle_after_drafts()
-	print("M2 tests: %d checks, %d failures" % [checks, failures])
+	print("M3 tests: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
 func expect(condition: bool, message: String) -> void:
@@ -38,6 +40,7 @@ func expect(condition: bool, message: String) -> void:
 
 func fresh() -> Sim:
 	var sim := Sim.new(42)
+	sim.hazards.clear()
 	sim.enemies.clear()
 	sim.weapons.fill(Sim.NO_WEAPON)
 	sim.socket_tier.fill(0)
@@ -127,13 +130,13 @@ func test_parry() -> void:
 		saw = Enemy.new(T.Enemy.SAW, T.CENTER + Vector2(75, 0))
 		sim.enemies.append(saw)
 		sim.clash(saw)
-		expect(sim.rpm == 2700.0 and sim.contact_iframe == 0.38, "unparried Saw contact costs 800 RPM")
+		expect(sim.rpm == 2950.0 and sim.contact_iframe == 0.38, "unparried Saw contact costs 550 RPM")
 		sim.sim_time = elapsed
 		sim.tap()
 		if elapsed == 0.06:
 			expect(sim.parries == 1 and sim.rpm == 4400.0, "inclusive grace restores loss and adds parry reward")
 		else:
-			expect(sim.parries == 0 and sim.rpm == 2700.0 and sim.parry_active > 0.0, "a late tap starts a new active window")
+			expect(sim.parries == 0 and sim.rpm == 2950.0 and sim.parry_active > 0.0, "a late tap starts a new active window")
 
 func test_weapons() -> void:
 	for kind in [T.Weapon.SCYTHE, T.Weapon.CLEAVER, T.Weapon.TESLA]:
@@ -169,7 +172,7 @@ func test_weapons() -> void:
 	near.velocity = Vector2(250, 0)
 	tesla.add_weapon(T.Weapon.TESLA)
 	tesla.check_weapons(DT)
-	expect(near.hp < 240.0 and far.hp == 240.0 and near.slow == 0.20 and is_equal_approx(near.velocity.length(), 150.0), "Tesla picks nearest and applies 40% slow")
+	expect(near.hp < 240.0 and far.hp == T.ENEMY_HP[0][T.Enemy.SAW] and near.slow == 0.20 and is_equal_approx(near.velocity.length(), 150.0), "Tesla picks nearest and applies 40% slow")
 
 func test_spawns_and_waves() -> void:
 	var sim := Sim.new(42)
@@ -186,18 +189,18 @@ func test_spawns_and_waves() -> void:
 		sim.wave = wave
 		sim.frame(DT)
 		expect(is_equal_approx(sim.rpm, 3500.0 - float(T.DRAIN[wave]) * DT), "wave %d drains at configured rate" % (wave + 1))
-	expect(Sim.drain_rate(0, 10000.0) == 145.0 and Sim.drain_rate(0, 10001.0) == 305.0, "extra bleed applies strictly above 10,000 RPM")
+	expect(Sim.drain_rate(0, 10000.0) == 135.0 and Sim.drain_rate(0, 10001.0) == 295.0, "extra bleed applies strictly above 10,000 RPM")
 	sim = fresh()
 	for tick in [96, 192, 288]:
 		sim.ticks = tick
 		sim.process_spawns()
 	expect(sim.enemies.size() == 4, "every third Wave 1 Pot event doubles")
-	sim.ticks = 599
+	sim.ticks = 539
 	sim.process_spawns()
-	expect(sim.enemies.size() == 4, "no Saw before 10 seconds")
-	sim.ticks = 600
+	expect(sim.enemies.size() == 4, "no Saw before 9 seconds")
+	sim.ticks = 540
 	sim.process_spawns()
-	expect(sim.enemies.size() == 5 and sim.enemies.back().kind == T.Enemy.SAW, "first Saw spawns at 10 seconds")
+	expect(sim.enemies.size() == 5 and sim.enemies.back().kind == T.Enemy.SAW, "first Saw spawns at 9 seconds")
 	sim = fresh()
 	sim.position += Vector2(250, 0)
 	for index in 20:
@@ -215,44 +218,59 @@ func test_spawns_and_waves() -> void:
 	for wave in T.WAVE_COUNT:
 		sim = fresh()
 		sim.wave = wave
-		for kind in T.Enemy.size():
+		for kind in [T.Enemy.POT, T.Enemy.SAW]:
 			sim.spawn(kind)
 			expect(sim.enemies.back().hp == T.ENEMY_HP[wave][kind], "new enemies use current wave HP")
 
 	sim = Sim.new(42)
-	for tick in range(1, T.WAVE_COUNT * T.WAVE_TIME * T.HZ + 1):
-		sim.change_rpm(T.MAX_RPM)
+	var picks := 1
+	for bowl in T.WAVE_COUNT:
+		expect(sim.wave == bowl and sim.stage_ticks == 0 and sim.position == T.CENTER, "descent centers the player and starts the bowl clock")
+		expect(sim.hazards.size() == T.HAZARD_LAYOUT[bowl].size(), "bowl has its curated hazards")
+		expect(sim.enemies.size() == 3 and sim.enemies[0].hp == T.ENEMY_HP[bowl][T.Enemy.POT], "bowl starts with three stage-scaled Pots")
+		sim.stage_ticks = T.MID_BOWL_TICK - 1
 		sim.frame(DT)
-		if tick not in T.DRAFT_TICKS:
-			continue
-		expect(sim.phase == T.Phase.DRAFT and sim.ticks == tick, "draft opens at tick %d" % tick)
-		var old_wave := sim.wave
-		var spawn_tick := sim.next_pot_tick
-		var rpm := sim.rpm
+		expect(sim.phase == T.Phase.DRAFT, "mid-bowl draft opens at twelve seconds")
+		var pot_tick := sim.next_pot_tick
+		var spin := sim.rpm
+		var tick := sim.ticks
 		sim.frame(DT)
-		expect(sim.ticks == tick and sim.rpm == rpm, "draft pauses simulation and drain")
-		sim.rpm = T.START_RPM - T.DRAFT_RPM
+		expect(sim.ticks == tick and sim.rpm == spin, "draft pauses simulation and drain")
 		sim.pick(sim.draft_hand[0])
-		expect(sim.phase == T.Phase.PLAY and sim.rpm == T.START_RPM
-			and sim.contact_iframe >= T.DRAFT_GRACE, "draft gives RPM and grace")
-		if tick % (T.WAVE_TIME * T.HZ) == 0:
-			expect(sim.wave == old_wave + 1, "boundary draft advances wave")
-		else:
-			expect(sim.wave == old_wave and sim.next_pot_tick == spawn_tick, "mid-wave draft preserves spawn clock")
-	expect(sim.phase == T.Phase.END and sim.won and sim.enemies.is_empty(), "victory shatters survivors")
+		picks += 1
+		expect(is_equal_approx(sim.rpm, spin + T.DRAFT_RPM) and sim.contact_iframe >= T.DRAFT_GRACE, "draft gives RPM and grace")
+		expect(sim.next_pot_tick == pot_tick, "mid-bowl draft preserves spawn clock")
+		sim.stage_ticks = T.WAVE_TIME * T.HZ - 1
+		var kills := sim.kills
+		sim.frame(DT)
+		var bosses := sim.live_bosses()
+		expect(sim.boss_active and not sim.won and sim.kills == kills, "boss entrance clears horde without credit")
+		expect(bosses.size() == (2 if bowl == 2 else 1) and bosses.size() == sim.enemies.size(), "only signature bosses remain")
+		for boss in bosses:
+			sim.hurt(boss, boss.hp)
+			sim.resolve_boss_clear()
+			if bowl == 2 and boss == bosses[0]:
+				expect(sim.boss_active and not sim.won and bosses[1].unbound, "first Idol death unbinds the survivor")
+		expect(sim.bosses_slain == bowl + 1, "only the full boss encounter counts as slain")
+		if bowl < 2:
+			expect(sim.post_boss_draft and sim.phase == T.Phase.DRAFT, "boss death opens descent draft")
+			sim.pick(sim.draft_hand[0])
+			picks += 1
+	expect(sim.phase == T.Phase.END and sim.won and sim.enemies.is_empty() and picks == 6,
+		"three boss clears win and the run grants exactly six acquisitions")
 
 func test_scene_flow() -> void:
 	var game := Main.instantiate()
 	root.add_child(game)
-	expect(game.hud.timer_label.text == "1:30" and game.sim.enemies.size() == 3, "main scene drops directly into play")
+	expect(game.hud.timer_label.text == "0:24" and game.sim.enemies.size() == 3, "main scene drops directly into play")
 	# Feed events through the viewport so GUI routing is exercised as well.
 	touch(Vector2(300, 990), true)
 	touch(Vector2(350, 990), false)
 	expect(game.sim.weapon_reward_time == T.ACTIVE_WEAPON_REWARD_WINDOW and game.sim.velocity.x < 0.0, "viewport touch launches")
-	game.sim.ticks = 1799
+	game.sim.stage_ticks = T.MID_BOWL_TICK - 1
 	game._physics_process(DT)
 	game.refresh(0.0)
-	expect(game.hud.draft.visible, "wave boundary opens draft")
+	expect(game.hud.draft.visible, "mid-bowl opens draft")
 	expect(not game.hud.wave_label.visible and not game.hud.timer_label.visible and not game.hud.score_label.visible,
 		"draft hides the top HUD behind its title")
 	var selected := T.BLUEPRINT_CENTER + Sim.local_direction(5) * T.BLUEPRINT_RADIUS
@@ -266,16 +284,22 @@ func test_scene_flow() -> void:
 	var owned: int = game.sim.weapons.find(choice)
 	touch(Vector2(360, 600), true)
 	touch(Vector2(360, 600), false)
-	expect(game.sim.wave == 1 and (game.sim.socket_tier[owned] == 2 if owned >= 0 else game.sim.weapons[5] == choice),
+	expect(game.sim.wave == 0 and (game.sim.socket_tier[owned] == 2 if owned >= 0 else game.sim.weapons[5] == choice),
 		"weapon card tap fuses or equips in the chosen socket")
 	game.refresh(0.0)
 	expect(game.hud.wave_label.visible and game.hud.timer_label.visible and game.hud.score_label.visible,
 		"top HUD returns after the draft pick")
+	game.sim.start_boss()
+	game.refresh(0.0)
+	expect(game.hud.boss_label.text == "BONE REGENT" and game.hud.boss_bar.value == 1.0
+		and game.hud.boss_bar.visible and not game.hud.timer_label.visible, "duel replaces the timer with the boss health bar")
 	game.sim.change_rpm(-T.MAX_RPM)
 	for index in 22:
 		game._physics_process(DT)
 	game.refresh(0.0)
 	expect(game.hud.end_screen.visible and game.hud.end_title.text == "TOPPLED!", "defeat animates into end screen")
+	expect(not game.hud.wave_label.visible and not game.hud.timer_label.visible and not game.hud.score_label.visible
+		and not game.hud.boss_bar.visible and not game.hud.boss_label.visible, "end modal hides the top HUD")
 	var stats: Rect2 = game.hud.end_stats.get_global_rect()
 	var title: Rect2 = game.hud.end_title.get_global_rect()
 	var clear := title.end.y < stats.position.y
@@ -314,8 +338,8 @@ func test_draft_badges() -> void:
 			unrelated = (unrelated + 1) % T.Weapon.size()
 		sim.draft_hand.assign([pair[0], pair[1], unrelated])
 		game.hud.update_draft(sim, game.art)
-		expect(game.hud.cards[0].badge.text.begins_with("FUSE"), "duplicate offer shows a fusion badge")
-		expect(game.hud.cards[1].badge.text.begins_with("ALLOY"), "adjacent partner offer shows an Alloy badge")
+		expect(game.hud.cards[0].badge.text.begins_with("* FUSE"), "duplicate offer shows a fusion badge")
+		expect(game.hud.cards[1].badge.text.begins_with("+ "), "adjacent partner offer shows an Alloy badge")
 		expect(not game.hud.cards[2].badge.visible, "unrelated offer hides the badge")
 		for index in [0, 1]:
 			var badge: Label = game.hud.cards[index].badge
@@ -345,26 +369,38 @@ func mouse_button(button: MouseButton, down: bool) -> void:
 func test_balance() -> void:
 	var wins := {"idle": 0, "simple": 0, "skilled": 0}
 	var overdrive := 0
-	var late_overdrive := 0
+	var simple_boss_one := 0
+	var fight_totals := [0.0, 0.0, 0.0]
+	var fight_counts := [0, 0, 0]
 	var fusion := 0
 	var alloy := 0
 	for row in Balance.run():
 		expect(row.finished, "balance run reached victory or defeat")
 		wins[row.bot] += int(row.survived)
 		if row.bot == "idle":
+			expect(row.bosses == 0, "idle never kills Boss 1")
 			expect(row.peak < T.OVERDRIVE_RPM and row.overdrive == 0.0, "idle never reaches Overdrive")
 		else:
 			expect(row.launches > 0, "combat bot launched")
-		late_overdrive += int(row.first_overdrive_wave >= 2)
+		if row.bot == "simple":
+			simple_boss_one += int(row.boss_one)
 		if row.bot == "skilled":
+			expect(row.fight_times.size() == row.bosses, "every slain boss has an active duration")
+			for index in row.fight_times.size():
+				fight_totals[index] += row.fight_times[index]
+				fight_counts[index] += 1
+			expect(not row.survived or row.bosses == 3, "skilled wins require three boss kills")
 			overdrive += int(row.peak >= T.OVERDRIVE_RPM)
 			fusion += int(row.fusion > 0)
 			alloy += int(row.alloy > 0)
 	expect(wins.idle == 0, "idle clears 0/12")
-	expect(wins.simple <= 8, "simple clears at most 8/12")
+	expect(wins.simple <= 6, "simple clears at most 6/12")
 	expect(wins.skilled >= 9, "skilled clears at least 9/12")
-	expect(wins.skilled >= wins.simple + 3, "skilled wins at least three more seeds than simple")
-	expect(late_overdrive > 0, "active play can first reach Overdrive in Wave 2 or 3")
+	expect(wins.skilled >= wins.simple + 4, "skilled wins at least four more seeds than simple")
+	expect(simple_boss_one >= 8, "simple reaches Boss 1 in at least eight seeds")
+	for index in T.WAVE_COUNT:
+		expect(fight_counts[index] > 0 and fight_totals[index] / fight_counts[index] >= 3.5,
+			"skilled Boss %d fights average at least 3.5 seconds" % (index + 1))
 	expect(overdrive >= 6, "skilled reaches Overdrive on at least six seeds")
 	expect(fusion >= 8, "skilled fuses on at least eight seeds")
 	expect(alloy >= 8, "skilled forges an Alloy on at least eight seeds")
@@ -384,10 +420,10 @@ func test_idle_after_drafts() -> void:
 		for seed in Balance.SEEDS:
 			var row := Balance.staged(seed, wave)
 			expect(row.finished and row.peak < T.OVERDRIVE_RPM,
-				"staged idle Wave %d never reaches Overdrive (seed %d)" % [wave + 1, seed])
+				"staged idle Bowl %d never reaches Overdrive (seed %d)" % [wave + 1, seed])
 			defeats += int(row.finished and not row.survived)
-		print("Staged idle Wave %d: %d/%d toppled" % [wave + 1, defeats, Balance.SEEDS.size()])
-		expect(defeats >= 9, "staged idle Wave %d topples in at least nine seeds" % (wave + 1))
+		print("Staged idle Bowl %d: %d/%d toppled" % [wave + 1, defeats, Balance.SEEDS.size()])
+		expect(defeats >= 10, "staged idle Bowl %d topples in at least ten seeds" % (wave + 1))
 
 func target(sim: Sim, offset: Vector2, hp := 500.0) -> Enemy:
 	var enemy := Enemy.new(T.Enemy.SAW, sim.position + offset)
@@ -590,3 +626,142 @@ func test_alloy_effects() -> void:
 	sim.inferno(0, Vector2.RIGHT)
 	expect(is_equal_approx(before - saw.hp, sim.weapon_damage(T.Weapon.INFERNO) * 1.40),
 		"Inferno deals bonus damage to burning targets")
+
+func test_hazards() -> void:
+	var sim := Sim.new(42)
+	sim.enemies.clear()
+	var pillar := sim.hazards[0]
+	var point: Vector2 = pillar.position
+	sim.position = point + Vector2(50, 0)
+	sim.velocity = Vector2.LEFT * 400.0
+	sim.tick_hazards(DT)
+	expect(is_equal_approx(sim.velocity.x, 460.0) and sim.rpm == T.START_RPM and pillar.pulse == 0.10,
+		"pillar reflects the player with no RPM loss")
+	var saw := target(sim, point + Vector2(50, 0) - sim.position)
+	saw.velocity = Vector2.LEFT * 410.0
+	sim.tick_hazards(DT)
+	expect(saw.hp == 451.0 and saw.pillar_cd == 0.25 and is_equal_approx(saw.velocity.x, 389.5),
+		"fast enemies take pinball damage and rebound")
+	saw.position = point + Vector2(50, 0)
+	sim.tick_hazards(DT)
+	expect(saw.hp == 451.0, "pillar damage has a per-enemy cooldown")
+	var shot := Sim.Projectile.new()
+	shot.kind = T.Weapon.CHAKRAM
+	shot.position = point + Vector2(32, 0)
+	shot.velocity = Vector2.LEFT * 400.0
+	shot.radius = 12.0
+	shot.bounces = 2
+	shot.ttl = 1.0
+	expect(not sim.step_projectile(shot, DT) and shot.velocity.x > 0.0 and shot.bounces == 1,
+		"Chakram spends a bounce on a pillar")
+	shot.kind = T.Weapon.MORTAR
+	shot.position = point + Vector2(32, 0)
+	shot.velocity = Vector2.LEFT * 400.0
+	shot.tier = 1
+	expect(sim.step_projectile(shot, DT), "Mortar detonates on a pillar")
+
+	sim.enemies.clear()
+	sim.position = sim.hazards[2].position
+	sim.velocity = Vector2.ZERO
+	sim.tick_hazards(DT)
+	expect(is_equal_approx(sim.rpm, T.START_RPM - 110.0 * DT)
+		and sim.oil_traction(sim.position, T.PLAYER_RADIUS, 0.15) == 0.15, "oil reduces traction and taxes slow spin")
+	sim.velocity = Vector2.RIGHT * 250.0
+	var spin := sim.rpm
+	sim.tick_hazards(DT)
+	expect(sim.rpm == spin, "fast tops hydroplane without the tar penalty")
+
+	sim = Sim.new(42)
+	sim.wave = 2
+	sim.clear_arena()
+	sim.start_bowl()
+	sim.enemies.clear()
+	point = sim.hazards[0].position
+	sim.position = point + Vector2(45, 0)
+	saw = target(sim, point + Vector2(30, 0) - sim.position)
+	sim.tick_hazards(DT)
+	expect(is_equal_approx(sim.velocity.x, -210.0 * DT) and is_equal_approx(saw.velocity.x, -165.0 * DT)
+		and is_equal_approx(sim.rpm, T.START_RPM - 180.0 * DT), "magnet pulls both tops and drains RPM in the core")
+	var vent := sim.hazards[2]
+	point = vent.position
+	sim.position = point + Vector2(0, 20)
+	saw.position = point + Vector2(0, -20)
+	sim.sim_time = 1.8
+	spin = sim.rpm
+	sim.tick_hazards(DT)
+	expect(not vent.erupting and sim.rpm == spin and saw.hp == 500.0, "vent warning precedes damage")
+	sim.sim_time = 2.4
+	sim.tick_hazards(DT)
+	expect(vent.erupting and sim.rpm == spin - 320.0 and sim.velocity == Vector2.DOWN * 420.0
+		and saw.hp < 500.0 and saw.burn == 1.5 and saw.velocity == Vector2.UP * 260.0, "vent eruption damages, burns and repels")
+	spin = sim.rpm
+	sim.tick_hazards(DT)
+	expect(sim.rpm == spin and saw.vent_cd > 0.0, "vent repeat hits respect cooldowns")
+
+func test_boss_mechanics() -> void:
+	var sim := fresh()
+	sim.start_boss()
+	var boss := sim.enemies[0]
+	var dt := DT / T.SUBSTEPS
+	for index in roundi(0.6 / dt):
+		sim.tick_boss(boss, dt)
+	expect(sim.count_kind(T.Enemy.SKULL) == 3, "Regent summons three Skull-Tops after 0.6 seconds")
+	var skull: Enemy = sim.enemies.back()
+	sim.launch_cd = T.LAUNCH_COOLDOWN
+	sim.hurt(skull, Sim.body_damage(2200.0, 650.0))
+	expect(sim.rpm == T.START_RPM + 240.0 and sim.launch_cd == 0.0, "Skull shatter refunds launch and awards 240 RPM")
+	boss.hp *= 0.5
+	boss.summon_clock = dt
+	sim.tick_boss(boss, dt)
+	expect(sim.count_kind(T.Enemy.SKULL) == 5 and boss.summon_clock == 3.4,
+		"enraged Regent summons faster and caps the active pack")
+	boss.age = T.SPAWN_GRACE
+	boss.saw_clock = dt
+	boss.move_toward_player(sim.position, dt)
+	expect(is_equal_approx(boss.velocity.length(), 660.0) and boss.saw_clock == 2.4, "enraged charge uses its new speed and period")
+
+	sim = fresh()
+	sim.wave = 1
+	sim.start_boss()
+	boss = sim.enemies[0]
+	boss.position = sim.position + Vector2(120, 0)
+	sim.hurt(boss, 100.0, T.Weapon.CLEAVER)
+	expect(boss.hp == 13945.0, "armed Goliath mitigates weapon damage")
+	sim.rpm = 600.0
+	sim.contact_iframe = 0.0
+	sim.clash(boss)
+	expect(boss.hp == 13945.0 and sim.rpm == 0.0 and sim.phase == T.Phase.PLAY, "armed ring blocks body damage and leaves lethal grace")
+	sim.sim_time = T.PARRY_GRACE
+	sim.tap()
+	expect(sim.rpm == 1800.0 and sim.hitstop == 0.07 and boss.saw_ring_down == 3.2
+		and sim.velocity.x == -420.0 and sim.weapon_reward_time == 0.75, "grace Spark-Parry breaks the ring and recovers spin")
+	var hp := boss.hp
+	sim.hurt(boss, 100.0, T.Weapon.CLEAVER)
+	expect(is_equal_approx(boss.hp, hp - 130.0), "exposed Goliath is vulnerable to all damage")
+	boss.saw_ring_down = 0.0
+	boss.age = T.SPAWN_GRACE
+	boss.saw_clock = dt
+	boss.move_toward_player(sim.position, dt)
+	expect(is_equal_approx(boss.velocity.length(), 580.0), "Crucible Charge starts a rush")
+	for index in roundi(T.CRUCIBLE_BURST_DELAY / dt):
+		sim.tick_boss(boss, dt)
+	expect(boss.ring_armed(), "ring stays armed through the charge delay")
+	sim.tick_boss(boss, dt)
+	expect(boss.saw_ring_down == 1.8, "Crucible Overheat retracts the saw ring")
+
+	sim = fresh()
+	sim.wave = 2
+	sim.start_boss()
+	var idols := sim.live_bosses()
+	for index in idols.size():
+		idols[index].position = sim.position + Vector2(-110 + index * 220, 0)
+		idols[index].age = T.SPAWN_GRACE
+	sim.contact_iframe = 0.0
+	sim.check_tether()
+	expect(sim.rpm == T.START_RPM - 480.0 and is_equal_approx(sim.velocity.length(), 320.0), "tether taxes and knocks back on contact")
+	sim.tap()
+	expect(sim.rpm == T.START_RPM + 1200.0 and sim.tether_down == 3.0
+		and idols[0].hp < 11500.0 and idols[0].hp == idols[1].hp, "grace Spark-Parry severs and damages both Idols")
+	sim.hurt(idols[0], idols[0].hp, T.Weapon.MORTAR)
+	expect(idols[1].unbound and not sim.tether_live() and sim.rpm == T.START_RPM + 1900.0,
+		"first Idol awards 700 RPM and the survivor enters Soul Unbound")

@@ -16,3 +16,11 @@ Import once with `godot --headless --path game --editor --import --quit`, then r
 - Projectiles, per-enemy hit cooldowns, and conditions use the same four-substep clock as contact. Capture projectile damage and condition DPS when fired or applied. Keep the launch reward timer independent from launch cooldown, and route all kills through `hurt()` so damage vulnerability, RPM, and refunds stay consistent.
 - `art.gd` loads the M2 textures by the paths in `docs/assets-m2.md`. Texture lookups, including misses, are cached. Import the merged sprites before checking the six-socket mount, fusion collar, alloy bridge, and effects on a phone.
 - The headless runner now runs idle, simple, and skilled policies on seeds 1 through 12. Its staged idle cases use the normal card-zero build, an empty bowl, and 3,500 RPM after the boundary pick. See `reports/T13-m2-code.md` for the baseline and M2 results.
+
+## M3 gauntlet
+
+- `PhysicsSim.wave` is the zero-based bowl index. `stage_ticks` advances during the 24-second horde, `boss_ticks` advances during the duel, and `sim_time` drives substep effects and reports played time. Bosses enter at the end of the horde. `resolve_boss_clear()` runs after combat so a kill can safely clear the arena after projectile and enemy iteration.
+- Mid-bowl drafts keep the arena and spawn schedule. Post-boss picks call `start_bowl()` to reset the floor layout, recenter the player, and seed three Pots. The final clear requires both Gemini Idols. The starter and five picks still use the M2 build path.
+- Bosses share the enemy array and the ordinary damage, status, and reward path. Store boss clash geometry separately from the core radius. The post-hit record preserves ring and tether contact data for grace parries. Vent phase comes from `sim_time + offset`.
+- The renderer loads all twelve M3 paths from the asset spec with the existing cached missing-sprite behavior. Check the bowl, hazard telegraphs, boss accents, and tether alignment after the M3 art lands.
+- The headless balance suite reports boss reach, clears, active fight durations, Overdrive, and build outcomes for 12 fixed seeds. Staged idle tests take the ordinary card-zero picks before starting Bowl 2 and Bowl 3 with live hazards and 3,500 RPM.
