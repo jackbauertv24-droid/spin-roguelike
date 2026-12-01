@@ -200,6 +200,10 @@ assigning work. First observations (12-01):
 
 | 12-01 | **Owner's first play: "I don't understand what the game is doing."** Every test checked that features *work*; none checked that a newcomer *understands*. QA agents read the design doc first, so they knew the goal. | Added an isolated fresh-eyes comprehension test (screenshots only, rubric-graded) as a gate for anything touching the first minute; M7 clarity milestone. |
 
+| 12-01 | **Fresh-eyes test works as a gate:** baseline on the old build failed (unsure which piece is theirs, number read as speed, confidence 3/5); after the M7 clarity pass the same screenshot-only test passed all 4 questions at confidence 5/5. | Use it for every change to the first minute. |
+| 12-01 | **Keyword grading is brittle** ("knock out the red-and-white pieces" failed an "enemies" keyword). | Comprehension tests use multiple-choice questions graded exactly. |
+| 12-01 | **Owner feedback that changes a design stops in-flight work** (T33 was stopped 2 min in, design amended in T35, then rebuilt) instead of finishing the wrong build. Note: stop agents by PID; a pkill pattern can match the coordinator's own shell. | Stop, amend, re-queue. |
+
 ## 7. Open questions
 
 - Codex sprites are transparent and on-style (T03). Still open: does the style hold across a full set of ~15 images?
