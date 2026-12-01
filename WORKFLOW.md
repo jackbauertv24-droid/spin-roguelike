@@ -25,7 +25,7 @@ All runs go through `tools/dispatch.sh <agent> <workdir> <outdir> "<prompt>"`. I
 |---|---|---|
 | Codex | `codex exec --skip-git-repo-check -C <wd> -s workspace-write -c tools.web_search=true -o <out>/last-message.txt "<prompt>"` | If the sandbox cannot start, every command fails. Then use `--dangerously-bypass-approvals-and-sandbox` with the limits in §5, only with the owner's approval. Resume: `codex exec resume <id>`. |
 | agy | `agy -p "<prompt>" --add-dir <wd> --mode accept-edits --output-format json` | The JSON result has `conversation_id`; resume with `--conversation <id>`. Built-in safety monitors check each tool call. Also supports `--model`, `--effort`, `--json-schema`. |
-| OpenCode | `opencode run --dir <wd> -m <provider/model> --auto --format json "<prompt>"` | `--auto` approves its own permission prompts. Resume: `-s <session-id>`. |
+| OpenCode | `opencode run --dir <wd> -m <provider/model> --variant low --auto --format json "<prompt>"` | `--auto` approves its own permission prompts. Resume: `-s <session-id>`. |
 
 ## 3. Process rules (decided by the owner)
 
@@ -77,6 +77,9 @@ All runs go through `tools/dispatch.sh <agent> <workdir> <outdir> "<prompt>"`. I
 | 11-30 | Codex's image tool keeps a copy of each generation in its own state folder. | Deliverables still go only to the named output folder; the cached copies are not part of the project. |
 | 11-30 | Keeping two copies of the playbook (private and repo) drifts. | The repo's `WORKFLOW.md` is the master; host specifics stay in the private notes. |
 | 11-30 | OpenCode's best use is **cross-checking** (owner's idea): a different model reviewing another agent's design or code for ambiguities and gaps, not redoing it. | Add an "-X" cross-check task after key deliverables (T02-X design, T05-X code). |
+
+| 12-01 | **Exit code 0 does not mean the deliverable exists.** OpenCode's default reasoning used its whole 16k output budget thinking (finish reason `length`), twice, and exited 0 with no file. | After every run, check the output file exists and the finish reason. For OpenCode use `--variant low` (set via the private env), and tell it to write a first version early. |
+| 12-01 | CI smoke test (headless Chromium, phone viewport) loads every web build in ~4 s, fails on any error, and publishes a screenshot next to the game. | Automatic first line of QA; the owner plays only builds that passed. |
 
 ## 7. Open questions
 
