@@ -6,6 +6,7 @@ const Enemy := preload("res://scripts/enemy.gd")
 const Gesture := preload("res://scripts/input_controller.gd")
 const Balance := preload("res://tests/balance_sim.gd")
 const Main := preload("res://scenes/main.tscn")
+const RunSeed := preload("res://scripts/run_seed.gd")
 const DT := 1.0 / T.HZ
 
 var checks := 0
@@ -16,6 +17,8 @@ func _initialize() -> void:
 
 func run() -> void:
 	test_gestures()
+	test_seed_selection()
+	test_seed_replay()
 	test_launch_and_bounce()
 	test_parry()
 	test_weapons()
@@ -29,7 +32,7 @@ func run() -> void:
 	test_draft_badges()
 	test_balance()
 	test_idle_after_drafts()
-	print("M3 tests: %d checks, %d failures" % [checks, failures])
+	print("M4 tests: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
 func expect(condition: bool, message: String) -> void:
@@ -298,6 +301,7 @@ func test_scene_flow() -> void:
 		game._physics_process(DT)
 	game.refresh(0.0)
 	expect(game.hud.end_screen.visible and game.hud.end_title.text == "TOPPLED!", "defeat animates into end screen")
+	expect(game.hud.end_seed.text == "SEED  %d" % game.sim.run_seed, "end screen shows its run seed")
 	expect(not game.hud.wave_label.visible and not game.hud.timer_label.visible and not game.hud.score_label.visible
 		and not game.hud.boss_bar.visible and not game.hud.boss_label.visible, "end modal hides the top HUD")
 	var stats: Rect2 = game.hud.end_stats.get_global_rect()
@@ -765,3 +769,52 @@ func test_boss_mechanics() -> void:
 	sim.hurt(idols[0], idols[0].hp, T.Weapon.MORTAR)
 	expect(idols[1].unbound and not sim.tether_live() and sim.rpm == T.START_RPM + 1900.0,
 		"first Idol awards 700 RPM and the survivor enters Soul Unbound")
+
+func test_seed_selection() -> void:
+	var midnight := Time.get_unix_time_from_datetime_string("2026-12-01T00:00:00")
+	var before := RunSeed.utc_day(midnight - 1)
+	var day := RunSeed.utc_day(midnight)
+	expect(before == "2026-11-30" and day == "2026-12-01", "UTC day rolls over at midnight")
+	expect(RunSeed.utc_day(midnight + 86399) == day, "all times in the same UTC day share a date")
+	expect(RunSeed.resolve("", before) == 20261130 and RunSeed.resolve("", day) == 20261201,
+		"daily seed is the UTC date")
+	expect(RunSeed.resolve("?ref=play&%73eed=%30%34%32", day) == 42, "seed and digits can be percent encoded")
+	expect(RunSeed.resolve("?seed=0", day) == 0 and RunSeed.resolve("?seed=4294967295", day) == 4294967295,
+		"seed accepts both unsigned 32-bit endpoints")
+	for query in ["?seed=", "?seed", "?seed=-1", "?seed=+1", "?seed=1.0", "?seed=1e2", "?seed=4%202",
+		"?seed=12=34", "?seed=%G0", "?seed=4294967296", "?seed=999999999999999999999999",
+		"?seed=12&seed=34", "?seed=12&%73eed=12", "?ref=seed%3D15", "?seed=12%00junk", "?seed=12%FF"]:
+		expect(RunSeed.resolve(query, day) == 20261201, "invalid query falls back to daily seed: " + query)
+
+func test_seed_replay() -> void:
+	var seed := RunSeed.resolve("?seed=20261201", "2026-12-02")
+	var first := Sim.new(seed)
+	var replay := Sim.new(seed)
+	expect(first.run_seed == seed and replay.run_seed == seed and first.weapons == replay.weapons,
+		"challenge replays share the starter across UTC days")
+	for frame in 740:
+		for sim in [first, replay]:
+			if sim.phase == T.Phase.DRAFT:
+				continue
+			if frame % 60 == 0:
+				sim.launch(Vector2.from_angle(frame * 0.01), 1.0)
+			sim.frame(DT)
+	expect(first.phase == T.Phase.DRAFT and replay.phase == T.Phase.DRAFT,
+		"seed replay reaches the same scheduled draft")
+	expect(first.ticks == replay.ticks and first.rpm == replay.rpm and first.position == replay.position
+		and first.hazards == replay.hazards and first.draft_hand == replay.draft_hand,
+		"seed replay matches the clock, player, hazards, and draft")
+	expect(first.enemies.size() == replay.enemies.size(), "seed replay spawns the same enemy count")
+	for index in mini(first.enemies.size(), replay.enemies.size()):
+		expect(first.enemies[index].position == replay.enemies[index].position
+			and first.enemies[index].kind == replay.enemies[index].kind, "seed replay reproduces enemy positions and kinds")
+	first = Sim.new(seed)
+	replay = Sim.new(seed)
+	for index in 5:
+		first.spawn(T.Enemy.POT)
+	first.open_draft()
+	replay.open_draft()
+	expect(first.draft_hand == replay.draft_hand, "spawn draws do not change the draft")
+	first.reforge()
+	replay.reforge()
+	expect(first.draft_hand == replay.draft_hand, "same-seed reforges reproduce the same hand")

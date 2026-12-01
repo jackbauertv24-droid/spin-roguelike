@@ -24,3 +24,9 @@ Import once with `godot --headless --path game --editor --import --quit`, then r
 - Bosses share the enemy array and the ordinary damage, status, and reward path. Store boss clash geometry separately from the core radius. The post-hit record preserves ring and tether contact data for grace parries. Vent phase comes from `sim_time + offset`.
 - The renderer loads all twelve M3 paths from the asset spec with the existing cached missing-sprite behavior. Check the bowl, hazard telegraphs, boss accents, and tether alignment after the M3 art lands.
 - The headless balance suite reports boss reach, clears, active fight durations, Overdrive, and build outcomes for 12 fixed seeds. Staged idle tests take the ordinary card-zero picks before starting Bowl 2 and Bowl 3 with live hazards and 3,500 RPM.
+
+## M4 daily runs and sharing
+
+- `run_seed.gd` resolves the UTC date seed and validates one unsigned 32-bit `seed` query value. `main.gd` snapshots the run day and seed on every start and retry. The simulation uses separate RNGs for spawn positions and the starter/draft sequence.
+- `result_card.gd` snapshots the mounted sprite tree into its own viewport. Wait for `frame_post_draw` before reading pixels. Prepare the PNG on end-screen entry so Share and Save can run directly during a player gesture. The run serial keeps late results from an earlier attempt out of a newer end screen.
+- The Web preset includes `scripts/result_share.js` in the pack. It calls Web Share for PNG files and reports unsupported or denied shares so the player can save instead. Copy pins the run seed in the current URL and uses a selectable prompt if clipboard writes fail.

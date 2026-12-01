@@ -178,8 +178,13 @@ const DRAFT_ICON_CENTER := Vector2(104, 108)
 const DRAFT_ICON_SIZE := Vector2(132, 132)
 const DRAFT_NAME := Rect2(0, 177, 208, 35)
 const DRAFT_STAT := Rect2(0, 218, 208, 35)
-const END_TITLE := Rect2(28, 286, 664, 72)
-const END_STATS := Rect2(110, 366, 500, 180)
+const END_TITLE := Rect2(28, 218, 664, 72)
+const END_STATS := Rect2(110, 302, 500, 180)
+const END_SEED := Rect2(36, 482, 648, 38)
+const END_SHARE_CARD := Rect2(36, 788, 182, 68)
+const END_SAVE_CARD := Rect2(226, 788, 170, 68)
+const END_COPY_LINK := Rect2(404, 788, 280, 68)
+const END_SHARE_STATUS := Rect2(36, 978, 648, 40)
 
 const MID_BOWL_TICK := 12 * HZ
 const CARD_COUNT := 3
@@ -191,7 +196,7 @@ const BLUEPRINT_CENTER := Vector2(360, 258)
 const BLUEPRINT_RADIUS := 96.0
 const BLUEPRINT_SLOT := 64.0
 const GYRO_LABEL := Rect2(28, 368, 664, 38)
-const END_BLUEPRINT_CENTER := Vector2(360, 706)
+const END_BLUEPRINT_CENTER := Vector2(360, 652)
 const WEAPON_MASS := [1.0, 2.0, 1.0, 2.2, 1.5, 1.5, 1.0, 1.0, 1.5, 1.0, 2.0, 1.5]
 const WEAPON_NAMES := ["Bone Scythe", "Magma Cleaver", "Tesla Coil", "Iron Anchor",
 	"Grapple Hook", "Mirror Buckler", "Frost Obelisk", "Plague Censer",

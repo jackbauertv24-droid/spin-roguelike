@@ -11,6 +11,9 @@ const TRACK := Color("#424451")
 const NO_TARGET := -1
 const RESTART := -2
 const REFORGE := -3
+const SHARE_CARD := -4
+const SAVE_CARD := -5
+const COPY_LINK := -6
 const SOCKET_TARGET := 10
 
 var wave_label: Label
@@ -35,6 +38,11 @@ var last_reforge := false
 var end_title: Label
 var end_stats: Label
 var end_icons: Control
+var end_seed: Label
+var share_status: Label
+var share_card: Button
+var save_card: Button
+var copy_link: Button
 var restart: Button
 var rpm_fraction := 0.0
 var launch_fraction := 1.0
@@ -98,6 +106,17 @@ func configure(stamp: String, art: Art) -> void:
 	end_icons = Control.new()
 	end_icons.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	end_screen.add_child(end_icons)
+	end_seed = label(end_screen, "", T.END_SEED, 24, HORIZONTAL_ALIGNMENT_CENTER)
+	share_status = label(end_screen, "", T.END_SHARE_STATUS, 24, HORIZONTAL_ALIGNMENT_CENTER)
+	share_card = button(end_screen, "SHARE CARD", T.END_SHARE_CARD)
+	save_card = button(end_screen, "SAVE PNG", T.END_SAVE_CARD)
+	copy_link = button(end_screen, "COPY CHALLENGE LINK", T.END_COPY_LINK)
+	for action in [share_card, save_card, copy_link]:
+		action.add_theme_font_size_override("font_size", 22)
+	share_card.visible = OS.has_feature("web")
+	copy_link.visible = share_card.visible
+	if not share_card.visible:
+		save_card.position.x = (T.VIEW.x - save_card.size.x) * 0.5
 	restart = button(end_screen, "SPIN AGAIN", restart_rect())
 
 func reset() -> void:
@@ -106,6 +125,8 @@ func reset() -> void:
 	draft.hide()
 	last_hand.clear()
 	end_screen.hide()
+	share_status.text = ""
+	set_card_ready(false)
 	for icon in end_icons.get_children():
 		end_icons.remove_child(icon)
 		icon.queue_free()
@@ -153,7 +174,8 @@ func sync(sim: Sim, dt: float, guard: float, art: Art) -> void:
 		boss_bar.value = hp / T.BOSS_HP[sim.wave]
 	if sim.phase == T.Phase.END and not end_screen.visible:
 		end_screen.show()
-		end_title.text = "GAUNTLET CLEARED!" if sim.won else "TOPPLED!"
+		end_title.text = result_title(sim)
+		end_seed.text = "SEED  %d" % sim.run_seed
 		end_title.modulate = GOLD if sim.won else RED
 		end_stats.text = "BOSSES  %d/3\nTIME  %s\nPEAK RPM  %d\nKILLS  %d\nPARRIES  %d" % [
 			sim.bosses_slain, clock_text(int(sim.sim_time)), roundi(sim.peak), sim.kills, sim.parries]
@@ -161,6 +183,13 @@ func sync(sim: Sim, dt: float, guard: float, art: Art) -> void:
 		update_slots(make_slots(end_icons, T.END_BLUEPRINT_CENTER), sim, art, -1)
 	restart.disabled = guard > 0.0
 	queue_redraw()
+
+func set_card_ready(ready: bool) -> void:
+	share_card.disabled = not ready
+	save_card.disabled = not ready
+
+static func result_title(sim: Sim) -> String:
+	return "GAUNTLET CLEARED!" if sim.won else "TOPPLED!"
 
 func parry_feedback(result: StringName, _point: Vector2) -> void:
 	if result == &"cooldown":
@@ -193,8 +222,15 @@ func target_at(point: Vector2, sim: Sim, guard: float) -> int:
 					return SOCKET_TARGET + slot
 		if sim.can_reforge() and T.REFORGE_RECT.has_point(point):
 			return REFORGE
-	if sim.phase == T.Phase.END and guard <= 0.0 and restart_rect().has_point(point):
-		return RESTART
+	if sim.phase == T.Phase.END and guard <= 0.0:
+		if restart_rect().has_point(point):
+			return RESTART
+		if share_card.visible and not share_card.disabled and share_card.get_rect().has_point(point):
+			return SHARE_CARD
+		if not save_card.disabled and save_card.get_rect().has_point(point):
+			return SAVE_CARD
+		if copy_link.visible and copy_link.get_rect().has_point(point):
+			return COPY_LINK
 	return NO_TARGET
 
 static func clock_text(seconds: int) -> String:

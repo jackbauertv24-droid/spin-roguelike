@@ -5,8 +5,16 @@ const Sim := preload("res://scripts/physics_sim.gd")
 const InputState := preload("res://scripts/input_controller.gd")
 const Art := preload("res://scripts/art.gd")
 const Hud := preload("res://scripts/hud.gd")
+const RunSeed := preload("res://scripts/run_seed.gd")
+const ResultCard := preload("res://scripts/result_card.gd")
 
 var sim: Sim
+var run_day := ""
+var run_serial := 0
+var card_bytes := PackedByteArray()
+var card_requested := false
+var browser_actions: JavaScriptObject
+var browser_finish: JavaScriptObject
 var gesture := InputState.new()
 var art := Art.new()
 var hud := Hud.new()
@@ -23,10 +31,21 @@ func _ready() -> void:
 	add_child(art)
 	add_child(hud)
 	hud.configure(stamp, art)
+	if OS.has_feature("web"):
+		browser_actions = JavaScriptBridge.eval(FileAccess.get_file_as_string("res://scripts/result_share.js"))
+		browser_finish = JavaScriptBridge.create_callback(on_browser_finish)
 	restart()
 
 func restart() -> void:
-	sim = Sim.new(randi())
+	run_serial += 1
+	card_bytes.clear()
+	card_requested = false
+	run_day = RunSeed.utc_day(int(Time.get_unix_time_from_system()))
+	var query := ""
+	if OS.has_feature("web"):
+		var window := JavaScriptBridge.get_interface("window")
+		query = str(window.location.search)
+	sim = Sim.new(RunSeed.resolve(query, run_day))
 	art.reset(sim)
 	hud.reset()
 	sim.parry_feedback.connect(hud.parry_feedback)
@@ -57,6 +76,43 @@ func refresh(delta: float) -> void:
 	var squash := smoothstep(0.0, T.TOPPLE_TIME, topple)
 	art.sync(sim, gesture, delta, squash)
 	hud.sync(sim, delta, end_guard, art)
+	if sim.phase == T.Phase.END and not card_requested:
+		card_requested = true
+		prepare_card(run_serial)
+
+func prepare_card(serial: int) -> void:
+	var png := await ResultCard.render(self, sim, run_day, art)
+	if serial != run_serial:
+		return
+	card_bytes = png
+	hud.set_card_ready(not png.is_empty())
+	if png.is_empty() and DisplayServer.get_name() != "headless":
+		hud.share_status.text = "Could not generate the PNG."
+
+func on_browser_finish(args: Array) -> void:
+	if int(args[0]) == run_serial and sim.phase == T.Phase.END:
+		hud.share_status.text = str(args[1])
+
+func end_action(target: int) -> void:
+	var filename := "deadspin-%d.png" % sim.run_seed
+	match target:
+		Hud.RESTART:
+			restart()
+		Hud.SHARE_CARD:
+			browser_actions.share(Marshalls.raw_to_base64(card_bytes), filename, browser_finish, run_serial)
+		Hud.SAVE_CARD:
+			if OS.has_feature("web"):
+				JavaScriptBridge.download_buffer(card_bytes, filename, "image/png")
+				hud.share_status.text = "PNG download started."
+			else:
+				var file := FileAccess.open("user://" + filename, FileAccess.WRITE)
+				if file == null:
+					hud.share_status.text = "Could not save the PNG."
+					return
+				file.store_buffer(card_bytes)
+				hud.share_status.text = "Saved to the game's user data folder." if file.get_error() == OK else "Could not save the PNG."
+		Hud.COPY_LINK:
+			browser_actions.copy(str(sim.run_seed), browser_finish, run_serial)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventScreenDrag:
@@ -100,4 +156,4 @@ func handle_touch(event: InputEventScreenTouch) -> void:
 		else:
 			sim.pick(sim.draft_hand[modal_target])
 	elif sim.phase == T.Phase.END:
-		restart()
+		end_action(modal_target)
