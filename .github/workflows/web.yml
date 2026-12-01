@@ -71,6 +71,16 @@ jobs:
           sleep 1
           node tools/smoke.mjs http://localhost:8060/index.html build/web/ci-screenshot.png
 
+      - name: Play test storyboard (touch, records outcomes; fails only on errors)
+        run: |
+          set -e
+          mkdir -p build/web/playtest
+          PLAYTEST_MAX_WAIT_MS=150000 node tools/playtest.mjs http://localhost:8060/index.html build/web/playtest
+          ls build/web/playtest
+          ( echo '<!doctype html><meta name="viewport" content="width=device-width"><title>Play test storyboard</title><body style="background:#111;color:#ddd;font-family:sans-serif"><h3>Play test storyboard</h3><p><a style="color:#8cf" href="playtest.json">playtest.json</a></p>'
+            for p in build/web/playtest/*.png; do n=$(basename "$p"); echo "<figure style=\"display:inline-block;margin:6px\"><img src=\"$n\" width=\"240\"><figcaption>$n</figcaption></figure>"; done
+            echo '</body>' ) > build/web/playtest/index.html
+
       - name: Keep screenshot as artifact
         if: always()
         uses: actions/upload-artifact@v4

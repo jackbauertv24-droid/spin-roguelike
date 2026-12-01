@@ -11,7 +11,7 @@
 | T05-X | Cross-check of the M1 code | — | dropped: OpenCode suspended; Claude reviews in T06 | |
 | T06 | Review, merge, playable M1 on Pages | Claude (coordinator) | blocked by T04, T05 | |
 | T08 | CI visual check: headless Chromium loads every build, fails on errors, publishes a screenshot | Claude (coordinator) | done | |
-| T07 | Automated play test: Playwright storyboard of a real run, wired into CI | agy (QA) | running | |
+| T07 | Automated play test: Playwright storyboard of a real run, wired into CI | agy (QA) | done (end-screen detection flaky) | [T07](reports/T07-playtest.md) |
 
 ## Milestones
 - **M1 hook playable:** one bowl, pull-launch with kill refund, tap parry, RPM life/damage loop, 3 rim weapons, 2 enemies, a 90-second run.

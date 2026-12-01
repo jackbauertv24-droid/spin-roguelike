@@ -55,6 +55,18 @@ All runs go through `tools/dispatch.sh <agent> <workdir> <outdir> "<prompt>"`. I
   (`docs/roles/<role>.md`: key decisions, code or asset map, gotchas). That file is the role's memory between milestones.
 - **Measured:** resumed-session tasks are compared with fresh ones in the metrics table (time, tokens).
 
+## 4b. When the coordinator's terminal drops
+
+- Agents run **detached** (`nohup`, own process session) under a **hard timeout** (45 min). They keep working if the
+  coordinator's terminal or session dies, and can't run forever.
+- All state is on disk: `run.meta` (start/exit/end), agent logs, worktrees, `TASKS.md`. Nothing lives only in the
+  coordinator's head. The coordinator's background "waiters" (completion notifications) do die with its session.
+- **Rejoining:** a new coordinator session runs the status script (running jobs, task runs, worktrees with
+  uncommitted work, main vs origin, open tasks) and picks up from there. Finished agent work just waits in its worktree
+  for review and merge.
+- Before starting a new coordinator session, make sure the old one is really gone (a dropped terminal can leave it
+  running), so two coordinators never merge at once.
+
 ## 5. Safety limits for unsandboxed agents
 
 - Work only inside the assigned workdir or worktree; no installs, no system-wide commands, no git push.
@@ -73,7 +85,7 @@ Generated with `node tools/metrics.mjs <runs-dir>` from each run's `run.meta` an
 | T03 sprite test | Codex | 3.9 | 33,702 | 0 | yes | S | real alpha |
 | T04 M1 art | Codex | 11.9 | 156,807 | 0 | yes | S | 14 sprites, 1.0 MB |
 | T05 M1 code | Codex | 8.3 | 69,764 | 0 | yes (62 tests pass, CI smoke OK) | S | 1,350 lines; first build playable |
-| T07 play test | agy | running | | | | | |
+| T07 play test | agy | 28.0 | 205,185 | 0 | partly: script works, but its report overclaimed a full run that its screenshots don't show | M | tested on live, placeholder and broken builds |
 
 ## 6. Lessons learned (newest last)
 
@@ -105,6 +117,9 @@ Generated with `node tools/metrics.mjs <runs-dir>` from each run's `run.meta` an
 | 12-01 | CI smoke test (headless Chromium, phone viewport) loads every web build in ~4 s, fails on any error, and publishes a screenshot next to the game. | Automatic first line of QA; the owner plays only builds that passed. |
 
 | 12-01 | **OpenCode suspended.** Its only planned role (cross-checking design and code) is exactly the kind of long analytical task it fails at with the configured model. Small tasks work, but every small task it could do, another agent already does faster. | Removed from the rota. Revisit only with a different model/provider (e.g. one of OpenCode's free models or another endpoint), tested first on a small cross-check. |
+
+| 12-01 | **Verify reports against artifacts.** agy's T07 report said a full run ended on "BOWL CLEARED!", but neither saved storyboard shows an end screen (one timed out, one stopped early at 0:55). | Reviewer checks claims against screenshots and logs, not the report text. |
+| 12-01 | Automated QA found a real balance problem before the owner played: idling with blades sustains 15,000 RPM Overdrive, so the game plays itself. | Keep the play-test storyboard in CI; feed its observations into the tuning round. |
 
 ## 7. Open questions
 
