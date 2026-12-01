@@ -69,8 +69,8 @@ Keep all M1 numbers in one `tuning.gd` script.
 | **RPM** | Danger / Overdrive | `< 1,500` / `>= 10,000` | `< 1,500`: wobble + red HUD; `>= 10,000`: `vfx_overdrive_aura` + `"OVERDRIVE!"` |
 | **Drain** | Wave 1 / 2 / 3 Base Drain | `-140` / `-190` / `-240` RPM/s | Paused during Draft modals and Hit-stop |
 | **Drain** | Overdrive Extra Bleed | `-120` RPM/s | Applied in addition to wave drain while `rpm > 10,000` |
-| **Events** | Kill Clay Pot / Saw-Top | `+350` / `+650` RPM | Awarded on kill from any damage source |
-| **Events** | Bone Scythe Kill Bonus | `+120` RPM | Extra RPM when a Scythe hit lands the killing blow |
+| **Events** | Kill Clay Pot / Saw-Top (T09) | `+350` / `+650` RPM | Body and parry kills always grant full RPM. Weapon kills grant full RPM within `0.90 s` of a successful launch and `20%` otherwise. All kills refund launch cooldown. |
+| **Events** | Bone Scythe Kill Bonus (T09) | `+120` RPM | Add to the base reward before applying the weapon-kill multiplier. |
 | **Events** | Parry Success / Whiff | `+900` / `-200` RPM | Whiff deducted only if `0.28 s` active window expires unused |
 | **Events** | Unparried Hit: Pot / Saw-Top | `-220` / `-650` RPM | `0 RPM` lost on Shatter-Through kills; `0.38 s` player contact i-frame |
 | **Events** | Wall Bounce / Launch / Draft | `0` / `0` / `+500` RPM | Launches & bank shots are free; each Draft pick grants `+500 RPM` |
@@ -84,9 +84,9 @@ Keep all M1 numbers in one `tuning.gd` script.
 | **Weapon 1** | **Bone Scythe** | `1.00 * W_base` | Circle `r = 24 px` at `68 px` offset; `0.18 s` hit CD/enemy; `240 px/s` knockback; `+120 RPM`/kill |
 | **Weapon 2** | **Magma Cleaver** | `1.85 * W_base` | Circle `r = 26 px` at `64 px` offset; `0.25 s` hit CD/enemy; `440 px/s` knockback |
 | **Weapon 3** | **Tesla Coil** | `0.85 * W_base` | Tip at `66 px` offset; zaps nearest foe `<= 190 px` every `clamp(0.65 - rpm / 30000.0, 0.22, 0.65) s`; `0.20 s` `40%` slow |
-| **Enemy 1** | **Clay Demon-Pot** | `55 HP`, `r = 28 px` | Accel `260 px/s²`, max `135 px/s`; 1-shot by starting-RPM launch (`74+ dmg`) |
+| **Enemy 1** | **Clay Demon-Pot** (T09) | `50 HP`, `r = 28 px` | Accel `260 px/s²`, max `135 px/s`; a full starting-RPM launch from center into an initial Pot deals `52` damage after travel. |
 | **Enemy 2** | **Crimson Saw-Top** | `240 HP`, `r = 42 px` | Accel `520 px/s²`, max `250 px/s`; every `2.8 s`, `0.30 s` red flash telegraph -> `560 px/s` lunge |
-| **Spawns** | Cap & Spawn Ring | Max `14` (`<= 4` Saw-Tops) | Ring `r = 256 px`, `>= 140 px` from player, `0.25 s` scale-in spawn grace |
+| **Spawns** | Cap & Spawn Ring (T09) | Max `14` (`<= 4` Saw-Tops) | Ring `r = 256 px` for Pots and `254 px` for Saw-Tops so the full enemy circle fits. Spawn `>= 140 px` from player with `0.25 s` scale-in grace. |
 | **Spawns** | Wave 1 (`0–30 s`) | Pot `1.6 s` (`×2` every 3rd); Saw `8.0 s` (from `10 s`) | Plus `3` initial Pots at `0.0 s` |
 | **Spawns** | Wave 2 (`30–60 s`) | Pot `×2` / `1.8 s`; Saw `1` / `5.0 s` | Resumes after `30 s` Draft |
 | **Spawns** | Wave 3 (`60–90 s`) | Pot `×2` / `1.3 s`; Saw `1` / `3.2 s` | Final horde until `90.0 s` |
