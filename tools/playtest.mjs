@@ -1,17 +1,21 @@
 // Automated mobile playtest: load the exported web build in headless Chromium (portrait phone viewport),
 // actively play a touch-only run (aimed slingshot launches, reactive parry taps, weapon draft picks)
-// until the real End Screen ("TOPPLED!" or "BOWL CLEARED!") appears, tap SPIN AGAIN to verify restart,
+// until the real End Screen ("TOPPLED!" or "GAUNTLET CLEARED!") appears, tap SPIN AGAIN to verify restart,
 // save an ordered screenshot storyboard and <outdir>/playtest.json, and fail only on boot/page/Godot errors.
 // Usage: node tools/playtest.mjs <url> <outdir>
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { chromium } from 'playwright';
+import { createRequire } from 'node:module';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
 
 const DESIGN_W = 720;
 const DESIGN_H = 1280;
 const VIEWPORT = { width: 390, height: 693 };
 const DEVICE_SCALE_FACTOR = 2;
+// Start combat gestures below draft cards and the restart button.
+const COMBAT_TOUCH = { x: 360, y: 1090 };
 const BOOT_TIMEOUT_MS = Number(process.env.PLAYTEST_BOOT_TIMEOUT_MS || 60_000);
 const MAX_END_WAIT_MS = Number(process.env.PLAYTEST_MAX_WAIT_MS || 150_000);
 
@@ -63,7 +67,6 @@ const screenshots = [];
 let stamp = null;
 let loadMs = null;
 let canvasMappingSample = null;
-let shotOverheadMs = 0;
 let shotIndex = 0;
 
 function recordAction(type, detail = {}) {
@@ -249,7 +252,7 @@ function decodeHudTimer(glyphs) {
 /**
  * Inspect a PNG frame directly in Node mapped onto 720x1280 virtual design coordinates.
  * Classifies UI screen state from explicit HUD/modal visual invariants (NOT static-frame heuristics):
- * - 'end_cleared': dimmed bowl rim + SPIN AGAIN button fill/border/text + gold "BOWL CLEARED!" title
+ * - 'end_cleared': dimmed bowl rim + SPIN AGAIN button fill/border/text + gold "GAUNTLET CLEARED!" title
  * - 'end_toppled': dimmed bowl rim + SPIN AGAIN button fill/border/text + red "TOPPLED!" title
  * - 'draft': dimmed bowl rim + 3 weapon draft cards + white "BOLT A RIM WEAPON" title (no SPIN AGAIN)
  * - 'play': bright golden bowl rim (active play, including hit-stop and topple squash)
@@ -334,12 +337,12 @@ function inspectPngBuffer(pngBuf) {
   for (let y = 1050; y <= 1095; y += 5) {
     for (let x = 315; x <= 405; x += 6) {
       const [r, g, b] = px(x, y);
-      if (r > 190 && g < 130 && b < 130 && r - g > 70) rpmDangerRed++;
+      if (r > 45 && r - g > 16 && r - b > 16) rpmDangerRed++;
     }
   }
 
   // 4. Modal title regions:
-  //    End title (y = 280..420): GOLD ("BOWL CLEARED!") or RED ("TOPPLED!").
+  //    End title (y = 280..420): GOLD ("GAUNTLET CLEARED!") or RED ("TOPPLED!").
   //    Draft title: WHITE ("BOLT A RIM WEAPON") at y = 338..418 (M1) or y = 42..96 (M2).
   let titleGold = 0;
   let titleRed = 0;
@@ -356,6 +359,14 @@ function inspectPngBuffer(pngBuf) {
     for (let x = 130; x <= 590; x += 5) {
       const [r, g, b] = px(x, y);
       if (r > 200 && g > 200 && b > 200) titleWhite++;
+    }
+  }
+
+  let stageLabelPixels = 0;
+  for (let y = 31; y <= 63; y += 3) {
+    for (let x = 28; x <= 180; x += 4) {
+      const [r, g, b] = px(x, y);
+      if (r > 200 && g > 200 && b > 200) stageLabelPixels++;
     }
   }
 
@@ -411,10 +422,9 @@ function inspectPngBuffer(pngBuf) {
   }
 
   // 6. Arena tracking (player brass core + Clay Demon-Pots vs Crimson Saw-Tops inside r < 270).
-  let brassX = 0;
-  let brassY = 0;
-  let brassN = 0;
   const redPts = [];
+  const goldPts = [];
+  const cyanPts = [];
   const ivoryPts = [];
   for (let y = 330; y <= 870; y += 7) {
     for (let x = 90; x <= 630; x += 7) {
@@ -422,10 +432,9 @@ function inspectPngBuffer(pngBuf) {
       const dy = y - 600;
       if (dx * dx + dy * dy > 268 * 268) continue;
       const [r, g, b] = px(x, y);
+      if (r < 105 && g > 155 && b > 155) cyanPts.push([x, y]);
       if (r > 205 && g > 155 && b < 140 && r - b > 70) {
-        brassX += x;
-        brassY += y;
-        brassN++;
+        goldPts.push([x, y]);
       } else if (r > 155 && g < 98 && b < 98 && r - g > 65) {
         redPts.push([x, y]);
       } else if (r > 190 && g > 175 && b > 155 && Math.abs(r - b) < 45) {
@@ -434,9 +443,42 @@ function inspectPngBuffer(pngBuf) {
     }
   }
 
-  const playerPos = brassN >= 2
-    ? { x: Math.round(brassX / brassN), y: Math.round(brassY / brassN) }
-    : { x: 360, y: 600, fallback: true };
+  // The M3 boss HP bar keeps its gold border as health drops.
+  const bossBar = [236, 300, 360, 420, 484].filter((x) => [51, 52, 53, 54, 66, 67, 68, 69].some((y) => {
+    const [r, g, b] = px(x, y);
+    return r > 185 && g > 145 && b < 165;
+  })).length >= 4;
+
+  // Pinpoint the Regent's cyan hub inside its red body, separate from the player's gold hub.
+  let bossPos = null;
+  let bestHub = 1;
+  if (bossBar) {
+    for (const [x, y] of cyanPts) {
+      const hub = cyanPts.filter(([cx, cy]) => Math.hypot(cx - x, cy - y) <= 11);
+      if (hub.length <= bestHub) continue;
+      const redBody = redPts.filter(([rx, ry]) => Math.hypot(rx - x, ry - y) <= 42).length;
+      if (redBody < 9) continue;
+      bossPos = {
+        x: hub.reduce((sum, point) => sum + point[0], 0) / hub.length,
+        y: hub.reduce((sum, point) => sum + point[1], 0) / hub.length,
+      };
+      bestHub = hub.length;
+    }
+  }
+
+  // Pick a compact gold cluster instead of averaging the player with fixed pillars.
+  const playerGold = goldPts.filter(([x, y]) => !bossPos || Math.hypot(x - bossPos.x, y - bossPos.y) > 56);
+  let playerPos = { x: 360, y: 600, fallback: true };
+  let bestCore = 1;
+  for (const [x, y] of playerGold) {
+    const core = playerGold.filter(([gx, gy]) => Math.hypot(gx - x, gy - y) <= 24);
+    if (core.length <= bestCore) continue;
+    playerPos = {
+      x: core.reduce((sum, point) => sum + point[0], 0) / core.length,
+      y: core.reduce((sum, point) => sum + point[1], 0) / core.length,
+    };
+    bestCore = core.length;
+  }
 
   const buckets = new Map();
   for (const [rx, ry] of redPts) {
@@ -473,17 +515,16 @@ function inspectPngBuffer(pngBuf) {
     return a.dist - b.dist;
   });
 
-  const timerText = decodeHudTimer(glyphs);
   const modalDimmed = rimLuma < 85;
   const hasRestartButton = restartFill >= 28 && restartText >= 12 && restartBorder >= 4;
-  const hasDraftCards = matchedDraftCols === 3 && !hasRestartButton;
+  const hasDraftCards = matchedDraftCols >= 2 && !hasRestartButton;
 
   let screen = 'unknown';
   if (modalDimmed && hasRestartButton && (titleGold >= 35 || titleRed >= 35)) {
     screen = titleGold >= titleRed ? 'end_cleared' : 'end_toppled';
-  } else if (modalDimmed && hasDraftCards && titleWhite >= 40) {
+  } else if (modalDimmed && hasDraftCards && titleWhite >= 36) {
     screen = 'draft';
-  } else if (rimLuma >= 95) {
+  } else if (bossBar || stageLabelPixels >= 24 || rimLuma >= 95) {
     screen = 'play';
   } else {
     screen = 'placeholder_or_transition';
@@ -493,11 +534,16 @@ function inspectPngBuffer(pngBuf) {
     screen,
     isEndScreen: screen === 'end_cleared' || screen === 'end_toppled',
     isDraftModal: screen === 'draft',
-    timerText,
+    timerText: screen === 'play' && !bossBar ? decodeHudTimer(glyphs) : null,
+    bossBar: screen === 'play' && bossBar,
+    bossPos,
+    launchReady: px(316, 1224)[1] > 170,
+    parryReady: px(614, 1224)[1] > 170,
     playerPos,
     enemies: enemies.slice(0, 6),
     cardBadges,
     canReforgeSafely: reforgeGoldBorder >= 6,
+    rpmDangerRed,
   };
 }
 
@@ -536,26 +582,44 @@ function comparePngBuffers(bufA, bufB) {
 async function captureCdpPng(cdp, scale = 1) {
   const res = await cdp.send('Page.captureScreenshot', {
     format: 'png',
+    optimizeForSpeed: true,
     clip: { x: 0, y: 0, width: VIEWPORT.width, height: VIEWPORT.height, scale },
   });
   return Buffer.from(res.data, 'base64');
 }
 
-async function inspectLiveScreen(cdp) {
-  const buf = await captureCdpPng(cdp, 1);
-  return inspectPngBuffer(buf);
+let latestLiveFrame = null;
+async function startLiveFrames(cdp) {
+  cdp.on('Page.screencastFrame', ({ data, sessionId }) => {
+    latestLiveFrame = { data, receivedAt: Date.now() };
+    void cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
+  });
+  await cdp.send('Page.startScreencast', {
+    format: 'png',
+    maxWidth: VIEWPORT.width * DEVICE_SCALE_FACTOR,
+    maxHeight: VIEWPORT.height * DEVICE_SCALE_FACTOR,
+    everyNthFrame: 2,
+  });
 }
 
-async function takeStoryboardShot(cdp, slug, label) {
+async function getLivePng(cdp) {
+  return latestLiveFrame && Date.now() - latestLiveFrame.receivedAt < 250
+    ? Buffer.from(latestLiveFrame.data, 'base64')
+    : await captureCdpPng(cdp);
+}
+
+async function inspectLiveScreen(cdp) {
+  return inspectPngBuffer(await getLivePng(cdp));
+}
+
+async function takeStoryboardShot(cdp, slug, label, frame = null) {
   shotIndex++;
   const filename = `${String(shotIndex).padStart(2, '0')}-${slug}.png`;
-  const t0 = Date.now();
   const fullPath = path.join(outdir, filename);
-  // Capture full 2x retina PNG directly via CDP (avoids Playwright's multi-second animation stability wait).
-  const buf = await captureCdpPng(cdp, DEVICE_SCALE_FACTOR);
+  // Reuse the exact frame that triggered the observation when available.
+  const buf = frame ?? await captureCdpPng(cdp, DEVICE_SCALE_FACTOR);
   await fs.writeFile(fullPath, buf);
   const info = inspectPngBuffer(buf);
-  shotOverheadMs += Date.now() - t0;
 
   const shotMeta = {
     file: filename,
@@ -592,7 +656,11 @@ function distPointToSegment(px, py, ax, ay, bx, by) {
 function buildAimedPull(state, fallbackAngleRad, pullPx = 178) {
   let dx = Math.cos(fallbackAngleRad);
   let dy = Math.sin(fallbackAngleRad);
-  if (state?.enemies?.length > 0 && state?.playerPos) {
+  if (state?.bossPos) {
+    const angle = Math.atan2(state.bossPos.y - state.playerPos.y, state.bossPos.x - state.playerPos.x);
+    dx = Math.cos(angle);
+    dy = Math.sin(angle);
+  } else if (state?.enemies?.length > 0 && state?.playerPos) {
     const px = state.playerPos.x;
     const py = state.playerPos.y;
     const saws = state.enemies.filter((e) => e.kind === 'saw');
@@ -651,10 +719,10 @@ function buildAimedPull(state, fallbackAngleRad, pullPx = 178) {
       dy = cy / clen;
     }
   }
-  const from = { x: 360, y: 600 };
+  const from = COMBAT_TOUCH;
   const to = {
-    x: Math.round(360 - dx * pullPx),
-    y: Math.round(600 - dy * pullPx),
+    x: Math.round(from.x - dx * pullPx),
+    y: Math.round(from.y - dy * pullPx),
   };
   return { from, to, dx, dy };
 }
@@ -672,12 +740,11 @@ function buildReboundPull(prevPull, offsetRad = 0.38, pullPx = 178) {
   };
 }
 
-async function handleDraftIfOpen(cdp, page, liveState, draftsState) {
+async function handleDraftIfOpen(cdp, page, frame, liveState, draftsState) {
   if (!liveState.isDraftModal) return false;
 
-  await page.waitForTimeout(160);
   const draftNum = draftsState.count + 1;
-  let current = (await takeStoryboardShot(cdp, `draft-${draftNum}`, `Weapon Draft ${draftNum} modal`)).info;
+  let current = (await takeStoryboardShot(cdp, `draft-${draftNum}`, `Weapon Draft ${draftNum} modal`, frame)).info;
 
   // On Draft 1, exercise custom Blueprint Ring socket placement:
   // Tap opposite Socket 3 (264, 258) to preview Balanced Gyro / non-adjacent badges, screenshot,
@@ -696,7 +763,7 @@ async function handleDraftIfOpen(cdp, page, liveState, draftsState) {
 
   // If no card currently shows a Fusion/Synergy gold header badge and REFORGE (-300 RPM) is safe & enabled,
   // tap REFORGE at (360, 834) once to roll 3 fresh cards and hunt for Fusion / Alloy Synergy!
-  if (!current.cardBadges.some(Boolean) && current.canReforgeSafely) {
+  if (!current.cardBadges.some(Boolean) && current.canReforgeSafely && current.rpmDangerRed < 3) {
     await touchTap(cdp, page, 360, 834, `draft_${draftNum}_reforge`);
     await page.waitForTimeout(200);
     const refShot = await takeStoryboardShot(cdp, `draft-${draftNum}-reforged`, `Draft ${draftNum} after REFORGE (-300 RPM)`);
@@ -711,7 +778,7 @@ async function handleDraftIfOpen(cdp, page, liveState, draftsState) {
     { x: 588, y: 585, name: 'card_2_right' },
   ];
 
-  // Prefer any card displaying a gold Fusion (★ FUSE -> TIER II) or Alloy Synergy (⚡ <ALLOY>) badge!
+  // Prefer a card displaying a gold Fusion or Alloy Synergy badge.
   const badgedIdx = current.cardBadges.findIndex(Boolean);
   const chosenIdx = badgedIdx >= 0 ? badgedIdx : draftsState.count % cardChoices.length;
   const pick = cardChoices[chosenIdx];
@@ -737,7 +804,7 @@ async function handleDraftIfOpen(cdp, page, liveState, draftsState) {
     after = await inspectLiveScreen(cdp);
   }
 
-  if (!after.isDraftModal) {
+  if (after.screen === 'play') {
     draftsState.count++;
     recordAction('draft_completed', {
       draftNumber: draftsState.count,
@@ -814,95 +881,51 @@ try {
     errors.push('game never printed its BUILD stamp (did not start?)');
   } else {
     // Brief settle so Wave 1 renders, without starving initial 3,500 RPM before the opening launch.
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(100);
 
     const boxCheck = await page.locator('canvas').first().boundingBox().catch(() => null);
     if (!boxCheck) {
       errors.push('canvas element missing after BUILD stamp');
     } else {
       const cdp = await page.context().newCDPSession(page);
-      const playPhaseStartMs = Date.now();
+      await startLiveFrames(cdp);
 
       // 1. Screenshot at start of run (fast CDP capture keeps RPM near 3,500 for 1-shot Pot shatters).
       const shotStart = await takeStoryboardShot(cdp, 'start', 'Initial state after BUILD stamp');
       if (shotStart.info.timerText) lastObservedTimerText = shotStart.info.timerText;
 
       // 2. Pull-and-release launch (~178 virtual px full-power pull into initial Clay Pot) + screenshot shortly after.
-      const initialPull = buildAimedPull(shotStart.info, -Math.PI / 2, 178);
-      await touchDrag(cdp, page, initialPull.from, initialPull.to, 'initial_launch');
-      await page.waitForTimeout(180);
-      const shotLaunch = await takeStoryboardShot(cdp, 'after-launch', 'Shortly after initial slingshot launch');
+      const initialPull = buildAimedPull(null, -Math.PI / 2, 178);
+      await touchDrag(cdp, page, initialPull.from, initialPull.to, 'initial_launch',
+        { steps: 3, stepMs: 8, preReleaseMs: 8 });
+      await page.waitForTimeout(110);
+      const shotLaunch = await takeStoryboardShot(cdp, 'after-launch', 'After the opening launch', await getLivePng(cdp));
       if (shotLaunch.info.timerText) lastObservedTimerText = shotLaunch.info.timerText;
 
-      // 3. Three aimed launches across the arena, spaced > 0.75s cooldown so none are blocked.
-      for (let i = 0; i < 3 && errors.length === 0; i++) {
-        const live = await inspectLiveScreen(cdp);
-        if (live.timerText) lastObservedTimerText = live.timerText;
-        if (live.isEndScreen) break;
-        if (await handleDraftIfOpen(cdp, page, live, draftsState)) continue;
-        const pull = buildAimedPull(live, (i + 1) * 2.1, 178);
-        await touchDrag(cdp, page, pull.from, pull.to, `early_arena_launch_${i + 1}`);
-        await page.waitForTimeout(220);
-      }
-
-      // 4. Quick tap (Spark-Parry) + screenshot inside 0.28s active parry ring window.
-      await page.waitForTimeout(160);
-      await touchTap(cdp, page, 360, 600, 'parry_tap', 48);
-      await page.waitForTimeout(55);
-      const shotParry = await takeStoryboardShot(cdp, 'after-parry', 'Shortly after quick parry tap');
-      if (shotParry.info.timerText) lastObservedTimerText = shotParry.info.timerText;
-
-      // 5. Continue freshly-aimed launches until ~10 s of gameplay have elapsed, then screenshot.
-      let cycle = 0;
-      const activePlayElapsed = () => Date.now() - playPhaseStartMs - shotOverheadMs;
-      while (activePlayElapsed() < 10_000 && errors.length === 0) {
-        if (10_000 - activePlayElapsed() < 300) {
-          await page.waitForTimeout(Math.max(0, 10_000 - activePlayElapsed()));
-          break;
-        }
-        const tSnap = Date.now();
-        const live = cycle === 0 ? shotParry.info : await inspectLiveScreen(cdp);
-        if (cycle > 0) shotOverheadMs += Date.now() - tSnap;
-        if (live.timerText) lastObservedTimerText = live.timerText;
-        if (live.isEndScreen) break;
-        if (await handleDraftIfOpen(cdp, page, live, draftsState)) continue;
-
-        const p1 = buildAimedPull(live, cycle * 2.39996, 178);
-        await touchDrag(cdp, page, p1.from, p1.to, `play10s_aimed_launch_${cycle + 1}`);
-        cycle++;
-        await page.waitForTimeout(260);
-      }
-      await page.waitForTimeout(120);
-      const shot10s = await takeStoryboardShot(cdp, 'after-10s-play', 'After ~10s of active play');
-      if (shot10s.info.timerText) lastObservedTimerText = shot10s.info.timerText;
-
-      // Check whether the canvas rendered animated gameplay vs a static placeholder screen.
+      // Capture one tap attempt before continuing with HUD-guided combat.
+      await touchTap(cdp, page, COMBAT_TOUCH.x, COMBAT_TOUCH.y, 'parry_tap', 32);
+      await page.waitForTimeout(90);
+      const shotParry = await takeStoryboardShot(cdp, 'after-parry', 'After the opening parry tap', await getLivePng(cdp));
       const d12 = comparePngBuffers(shotStart.buf, shotLaunch.buf);
       const d23 = comparePngBuffers(shotLaunch.buf, shotParry.buf);
-      const d34 = comparePngBuffers(shotParry.buf, shot10s.buf);
-      maxPlayFrameDiffMae = Math.max(d12.mae, d23.mae, d34.mae);
-      const maxChanged = Math.max(d12.changedPixels, d23.changedPixels, d34.changedPixels);
-      animatedDuringPlay = maxChanged > 3 || shotStart.info.screen === 'play' || shot10s.info.isEndScreen;
+      maxPlayFrameDiffMae = Math.max(d12.mae, d23.mae);
+      animatedDuringPlay = Math.max(d12.changedPixels, d23.changedPixels) > 3 || shotStart.info.screen === 'play';
       buildState = animatedDuringPlay ? 'playable_or_animated' : 'static_placeholder';
 
-      if (shot10s.info.isDraftModal) {
-        await handleDraftIfOpen(cdp, page, shot10s.info, draftsState);
-      }
-
-      // 6. Keep playing actively (freshly-aimed Pot launches + reactive parry taps + weapon drafts)
-      //    until the real End Screen ("TOPPLED!" or "BOWL CLEARED!") is visually confirmed.
+      let cycle = 0;
+      let bossActive = false;
+      let bossNumber = 0;
+      let bossParryShots = 0;
+      let capturedCountdown = false;
       if (!animatedDuringPlay) {
-        recordAction('wait_for_run_end', { mode: 'placeholder_short_wait', waitMs: 2500 });
-        await page.waitForTimeout(2500);
         endReason = 'static_placeholder';
-      } else if (shot10s.info.isEndScreen) {
-        endReason = shot10s.info.screen === 'end_cleared' ? 'bowl_cleared' : 'toppled';
       } else {
         const postPlayStartMs = Date.now();
         recordAction('active_play_until_end', { maxWaitMs: MAX_END_WAIT_MS });
 
         while (Date.now() - postPlayStartMs < MAX_END_WAIT_MS && errors.length === 0) {
-          const live = await inspectLiveScreen(cdp);
+          const frame = await getLivePng(cdp);
+          const live = inspectPngBuffer(frame);
           if (live.timerText) lastObservedTimerText = live.timerText;
 
           if (live.isEndScreen) {
@@ -915,21 +938,46 @@ try {
             }
           }
 
-          if (await handleDraftIfOpen(cdp, page, live, draftsState)) {
+          if (await handleDraftIfOpen(cdp, page, frame, live, draftsState)) {
+            bossActive = false;
             continue;
           }
 
-          // Reactive parry when a Saw-Top or Clay Pot is within immediate clash distance.
-          const threatening = live.enemies.find((e) => e.dist <= (e.kind === 'saw' ? 120 : 85));
-          if (threatening && cycle % 3 === 0) {
-            await touchTap(cdp, page, 360, 600, `reactive_parry_tap_${cycle + 1}`, 48);
-            await page.waitForTimeout(90);
+          if (live.screen !== 'play') {
+            await page.waitForTimeout(65);
+            continue;
           }
 
-          const p1 = buildAimedPull(live, cycle * 2.39996, 178);
-          await touchDrag(cdp, page, p1.from, p1.to, `active_aimed_launch_${cycle + 1}`);
+          if (live.timerText === '0:01' && !capturedCountdown) {
+            await takeStoryboardShot(cdp, 'before-boss-' + (bossNumber + 1), 'Horde countdown at one second', frame);
+            capturedCountdown = true;
+          }
+          if (live.bossBar && !bossActive) {
+            bossNumber++;
+            bossParryShots = 0;
+            capturedCountdown = false;
+            bossActive = true;
+            await takeStoryboardShot(cdp, 'boss-' + bossNumber + '-arrival', 'Boss HUD first detected', frame);
+          }
+          const bossDistance = live.bossPos
+            ? Math.hypot(live.bossPos.x - live.playerPos.x, live.bossPos.y - live.playerPos.y)
+            : Infinity;
+          const threatening = live.enemies.some((e) => e.dist <= (e.kind === 'saw' ? 145 : 118));
+          if (live.parryReady && (bossDistance <= 155 || threatening || (live.bossBar && !live.bossPos))) {
+            await touchTap(cdp, page, COMBAT_TOUCH.x, COMBAT_TOUCH.y, live.bossBar ? 'boss_parry' : 'reactive_parry', 32);
+            if (live.bossBar && bossParryShots < 4) {
+              bossParryShots++;
+              await page.waitForTimeout(90);
+              await takeStoryboardShot(cdp, 'boss-' + bossNumber + '-parry-' + bossParryShots, 'After a boss parry attempt', await getLivePng(cdp));
+            }
+          }
+          if (live.launchReady) {
+            const pull = buildAimedPull(live, cycle * 2.39996);
+            await touchDrag(cdp, page, pull.from, pull.to, live.bossBar ? 'boss_launch' : 'horde_launch',
+              { steps: 3, stepMs: 8, preReleaseMs: 8 });
+          }
           cycle++;
-          await page.waitForTimeout(220);
+          await page.waitForTimeout(65);
         }
 
         if (endReason === 'not_reached') {
@@ -942,20 +990,21 @@ try {
       const shotEnd = await takeStoryboardShot(cdp, 'end-screen', 'End screen');
       endScreenshotFile = shotEnd.filename;
       finalScreenshotIsEndScreen = shotEnd.info.isEndScreen;
-      finalTimerText = shotEnd.info.timerText ?? lastObservedTimerText;
+      finalTimerText = shotEnd.info.timerText;
       if (shotEnd.info.screen === 'end_cleared') endReason = 'bowl_cleared';
       else if (shotEnd.info.screen === 'end_toppled') endReason = 'toppled';
 
-      // 7. Tap SPIN AGAIN at (360, 920) and screenshot restart.
-      await page.waitForTimeout(150);
-      await touchTap(cdp, page, 360, 920, 'tap_spin_again', 55);
-      await page.waitForTimeout(450);
-      const shotRestart = await takeStoryboardShot(cdp, 'after-restart', 'After tapping SPIN AGAIN');
-      restartScreenshotFile = shotRestart.filename;
+      if (finalScreenshotIsEndScreen) {
+        await page.waitForTimeout(150);
+        await touchTap(cdp, page, 360, 920, 'tap_spin_again', 55);
+        await page.waitForTimeout(450);
+        const shotRestart = await takeStoryboardShot(cdp, 'after-restart', 'After tapping SPIN AGAIN');
+        restartScreenshotFile = shotRestart.filename;
 
-      const restartDiff = comparePngBuffers(shotEnd.buf, shotRestart.buf);
-      restartFrameDiffMae = restartDiff.mae;
-      restartVerified = shotRestart.info.screen === 'play' && restartDiff.changedPixels > 20;
+        const restartDiff = comparePngBuffers(shotEnd.buf, shotRestart.buf);
+        restartFrameDiffMae = restartDiff.mae;
+        restartVerified = shotRestart.info.screen === 'play' && restartDiff.changedPixels > 20;
+      }
     }
   }
 } catch (err) {
@@ -975,6 +1024,7 @@ const gameplayObservations = {
   buildState,
   endReason,
   finalTimerText,
+  lastObservedTimerText,
   draftsHandled: draftsState.count,
   reforgesUsed: draftsState.reforgesUsed,
   badgedDraftPicks: draftsState.badgedPicks,
