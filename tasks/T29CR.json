@@ -1,0 +1,33 @@
+{
+  "id": "T29CR",
+  "title": "Re-check T29C failures",
+  "agent": "codex",
+  "role": "qa",
+  "session": "resume",
+  "milestone": "M5",
+  "deps": [
+    "T29CF"
+  ],
+  "allowed": [
+    "tools/playtest.mjs",
+    "reports/T29-m5-qa.md",
+    "docs/roles/qa.md",
+    "reports/T29C.md",
+    "reports/T29CR.md"
+  ],
+  "deliverables": [
+    "reports/T29CR.md"
+  ],
+  "gates": [
+    "result-json"
+  ],
+  "qa": {
+    "report": "reports/T29CR.md",
+    "fixGates": [
+      "result-json",
+      "ci"
+    ],
+    "round": "recheck"
+  },
+  "generatedFrom": "T29C"
+}

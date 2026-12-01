@@ -1,0 +1,21 @@
+{
+  "id": "T29CF",
+  "title": "Fix QA failures from T29C",
+  "agent": "codex",
+  "role": "engineer",
+  "session": "resume",
+  "milestone": "M5",
+  "allowed": [
+    "game/**",
+    "reports/T29CF.md",
+    "docs/roles/engineer.md"
+  ],
+  "deliverables": [
+    "reports/T29CF.md"
+  ],
+  "gates": [
+    "result-json",
+    "ci"
+  ],
+  "generatedFrom": "T29C"
+}

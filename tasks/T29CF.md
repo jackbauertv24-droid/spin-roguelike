@@ -1,0 +1,7 @@
+# T29CF — Fix the QA failures from T29C (engineer)
+
+QA report reports/T29C.md marked these items FAIL:
+- | 2. Held pull grows all four markers and turns them gold near full power | **FAIL** | The four cyan markers in the [short pull](../scratch/evidence/02-pull-low.png) grow and spread in the [full pull](../scratch/evidence/03-pull-full.png). They render green at full power. The [pixel samples](../scratch/evidence/marker-pixels.json) corroborate the color shift. The [opening trace](../scratch/evidence/openingprobe.json) records all four scales increasing from 0.580 to 0.763 and all four sprite tints reaching `#FFE082`. The rendered chevrons need to appear gold. |
+- | 3. Tiered hit-stop, class-specific shatter, arena movement with steady HUD, and zero modal shake | **FAIL** | At 60 Hz the [browser tick trace](../scratch/evidence/combat-checks.json) records **3 frozen ticks** for a Saw-Top kill and direct boss slams (specified **2**) and **5** for a boss parry (specified **4**). Standard parry froze 3 ticks. Clay Pot and Skull-Top kills froze 0. Touch-driven fixture collisions produced 6 Pot, 5 Skull, 8 Saw, and 14 boss shards per shatter, with the ring and nova on all three bosses. Offsets changed in combat while the RPM HUD position stayed fixed during t
+
+Fix each in the game code with the smallest change. Add a test where the fix is testable. Write reports/T29CF.md: each failure, the fix, how verified.
