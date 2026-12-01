@@ -1,0 +1,34 @@
+{
+  "id": "T32",
+  "title": "M7 design: make the objective obvious in 5 seconds",
+  "agent": "agy",
+  "role": "designer",
+  "session": "fresh",
+  "milestone": "M7",
+  "allowed": [
+    "docs/design-m7.md",
+    "docs/roles/designer.md",
+    "reports/T32-m7-design.md"
+  ],
+  "deliverables": [
+    "docs/design-m7.md",
+    "reports/T32-m7-design.md"
+  ],
+  "gates": [
+    "doc-sections",
+    "result-json"
+  ],
+  "docSections": {
+    "docs/design-m7.md": [
+      "Problem",
+      "First 10 seconds",
+      "Goal display",
+      "Aim preview",
+      "Target cues",
+      "Tutorial",
+      "Win and lose screens",
+      "Out of M7",
+      "Acceptance"
+    ]
+  }
+}

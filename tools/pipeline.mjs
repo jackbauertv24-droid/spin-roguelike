@@ -198,11 +198,33 @@ function qaFollowUp(spec) {
   return [fixId, reId];
 }
 
+// Isolated "fresh eyes" task: no repo, no docs — only prepared inputs (e.g. screenshots). Graded by a rubric; the
+// answer and verdict are recorded in reports/<id>.md on main (docs-only, so no CI run).
+async function runIsolated(spec) {
+  const id = spec.id, dir = path.join(RUNS, id, 'work'), runDir = path.join(RUNS, id);
+  fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
+  if (spec.prepare) sh(spec.prepare, dir);
+  const prompt = (spec.briefText ?? fs.readFileSync(path.join(REPO, 'tasks', id + '.md'), 'utf8')) + '\n\nWork only in the current directory. Do not read anything outside it, do not browse the web. Write your answer to answer.json.';
+  let { role, resume } = await chooseAgent(spec); setState(id, { status: 'running', agent: spec.agent });
+  log(`${id} START ${role} (isolated, no repo access)`);
+  await runAgent(spec, dir, runDir, prompt, null);
+  const q = quotaHit(runDir); if (q) { markQuota(spec.agent, q); ({ role } = await chooseAgent(spec)); log(`${id} START ${role} (after quota)`); await runAgent(spec, dir, runDir, prompt, null); }
+  const specFile = path.join(runDir, 'spec.json'); fs.writeFileSync(specFile, JSON.stringify(spec));
+  let digest, pass;
+  try { digest = sh(`node tools/comprehension-grade.mjs ${path.join(dir, 'answer.json')} ${specFile}`); pass = true; }
+  catch (e) { digest = (e.stdout || String(e)).trim().split('\n')[0]; pass = false; }
+  const ans = rd(path.join(dir, 'answer.json'), {});
+  await merge(() => { fs.writeFileSync(path.join(REPO, 'reports', id + '.md'), `# ${id} — ${spec.title}\n\nAgent: ${spec.agent}, isolated (no repo, no docs). Inputs: ${spec.inputsNote || 'see task'}.\n\n**Verdict:** ${digest}\n\n\`\`\`json\n${JSON.stringify(ans, null, 2)}\n\`\`\`\n`);
+    sh(`git add reports/${id}.md && git commit -q -m ${JSON.stringify(`${id}: ${spec.title} — ${pass ? 'PASS' : 'FAIL'}\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`)} && git push -q`); });
+  setState(id, { status: pass || spec.expectFail ? 'merged' : 'escalated', comprehension: pass }); log(`${id} ${pass ? 'COMPREHENSION-PASS' : 'COMPREHENSION-FAIL'} ${digest}`);
+}
+
 async function runTask(id) {
   if (!lockTask(id)) { log(`${id} SKIP already running in another runner`); return; }
   try {
     if (state()[id]?.status === 'merged') { log(`${id} SKIP already merged`); return; }
     const spec = rd(path.join(REPO, 'tasks', id + '.json'), null); if (!spec) throw new Error(`tasks/${id}.json missing or not valid JSON`);
+    if (spec.isolated) { for (const d of spec.deps || []) while (state()[d]?.status !== 'merged') { if (['escalated', 'blocked'].includes(state()[d]?.status)) { setState(id, { status: 'blocked' }); log(`${id} BLOCKED (dep ${d})`); return; } await sleep(POLL); } return await runIsolated(spec); }
     for (const d of spec.deps || []) while (state()[d]?.status !== 'merged') {
       if (['escalated', 'blocked'].includes(state()[d]?.status)) { setState(id, { status: 'blocked' }); log(`${id} BLOCKED (dep ${d} ${state()[d].status})`); return; }
       await sleep(POLL); }

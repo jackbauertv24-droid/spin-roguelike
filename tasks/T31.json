@@ -1,0 +1,43 @@
+{
+  "id": "T31",
+  "title": "Fresh-eyes comprehension baseline (current build)",
+  "agent": "codex",
+  "role": "fresh-eyes",
+  "isolated": true,
+  "expectFail": true,
+  "milestone": "M7",
+  "prepare": "curl -sf -o shot1.png https://jackbauertv24-droid.github.io/spin-roguelike/playtest/01-start.png && curl -sf -o shot2.png https://jackbauertv24-droid.github.io/spin-roguelike/playtest/02-after-launch.png && curl -sf -o shot3.png https://jackbauertv24-droid.github.io/spin-roguelike/playtest/03-after-parry.png",
+  "rubric": {
+    "launch into enemies": [
+      "enem",
+      "pot",
+      "saw",
+      "target",
+      "monster",
+      "foe"
+    ],
+    "how to move (drag/launch)": [
+      "launch",
+      "fling",
+      "drag",
+      "pull",
+      "slingshot",
+      "flick"
+    ],
+    "RPM / spin is life": [
+      "rpm",
+      "spin",
+      "health",
+      "life"
+    ],
+    "survive / stay alive": [
+      "surviv",
+      "timer",
+      "topple",
+      "drain",
+      "stay alive",
+      "keep"
+    ]
+  },
+  "inputsNote": "3 CI play-test screenshots of the first seconds"
+}

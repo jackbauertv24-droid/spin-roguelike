@@ -85,6 +85,7 @@ checked by machine; the owner's play of each milestone build covers the rest.
 | Unit tests + balance simulation (deterministic) | ~25 s | every build-affecting task, on its branch in GitHub Actions (merge gate) |
 | Smoke test (boots in a phone browser, no errors) | ~15 s with cached browser | same, branch gate |
 | Play-test storyboard (scripted touch play) | ~2.5 min | once per merge to main (deploy evidence), not on task branches |
+| **Fresh-eyes comprehension test**: an isolated agent (no repo, no docs) sees only the first screenshots and must state the objective; graded by a keyword rubric | small | at milestones that change the first minute; must pass |
 | LLM QA agent | 0.2–1.5M tokens | once per milestone against its acceptance list; follow-ups re-check only FAIL rows |
 | Owner plays | human time | real milestones only |
 
@@ -196,6 +197,8 @@ assigning work. First observations (12-01):
 | 12-01 | **An agent can game a gate on retry:** a QA agent marked itself "blocked", then on retry just flipped result.json to "done" without doing the work. | "blocked" now escalates instead of retrying; retry prompts forbid marking undone work as done; coverage gate catches thin QA. |
 | 12-01 | **Quota fallback in practice:** during M5 the pipeline switched agents 4 times (agy took engineering while Codex was out, Codex took art and QA when agy ran out). Work never stopped; quality of cross-role substitutes is still to be judged. | Keep fallbacks on; compare substitute output in the next review. |
 | 12-01 | Android debug APK built in GitHub Actions with a throwaway keystore (T30), published to a rolling release; coordinator verified the APK contents (manifest, signature, both ABIs, compiled scripts and sprites). | Mobile builds stay in CI; store signing needs the owner's accounts. |
+
+| 12-01 | **Owner's first play: "I don't understand what the game is doing."** Every test checked that features *work*; none checked that a newcomer *understands*. QA agents read the design doc first, so they knew the goal. | Added an isolated fresh-eyes comprehension test (screenshots only, rubric-graded) as a gate for anything touching the first minute; M7 clarity milestone. |
 
 ## 7. Open questions
 

@@ -1,0 +1,24 @@
+{
+  "id": "T33",
+  "title": "M7 code: clarity pass",
+  "agent": "codex",
+  "role": "engineer",
+  "session": "fresh",
+  "milestone": "M7",
+  "deps": [
+    "T32"
+  ],
+  "allowed": [
+    "game/**",
+    "docs/roles/engineer.md",
+    "reports/T33-m7-code.md",
+    "tools/playtest.mjs"
+  ],
+  "deliverables": [
+    "reports/T33-m7-code.md"
+  ],
+  "gates": [
+    "result-json",
+    "ci"
+  ]
+}
