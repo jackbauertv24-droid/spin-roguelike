@@ -73,7 +73,7 @@ func handle_touch(event: InputEventScreenTouch) -> void:
 			return
 		gesture.press(event.index, event.position, now)
 		pointer_phase = sim.phase
-		modal_target = hud.target_at(event.position, sim.phase, end_guard)
+		modal_target = hud.target_at(event.position, sim, end_guard)
 		return
 	if event.index != gesture.active_touch_id:
 		return
@@ -88,9 +88,14 @@ func handle_touch(event: InputEventScreenTouch) -> void:
 		elif action == InputState.Action.TAP:
 			sim.tap()
 		return
-	if modal_target == Hud.NO_TARGET or hud.target_at(event.position, sim.phase, end_guard) != modal_target:
+	if modal_target == Hud.NO_TARGET or hud.target_at(event.position, sim, end_guard) != modal_target:
 		return
 	if sim.phase == T.Phase.DRAFT:
-		sim.pick(modal_target)
+		if modal_target == Hud.REFORGE:
+			sim.reforge()
+		elif modal_target >= Hud.SOCKET_TARGET:
+			sim.select_socket(modal_target - Hud.SOCKET_TARGET)
+		else:
+			sim.pick(sim.draft_hand[modal_target])
 	elif sim.phase == T.Phase.END:
 		restart()

@@ -8,3 +8,11 @@
 - Keep world and VFX art sprite-only. Check asset existence before loading. Missing textures log one warning per path. Keep the `BUILD <stamp>` startup line for browser CI.
 
 Import once with `godot --headless --path game --editor --import --quit`, then run `godot --headless --path game -s res://tests/run_tests.gd`. The runner prints a seed table and exits nonzero on failures.
+
+## M2 build factory
+
+- `weapons`, `socket_tier`, and `socket_cd` use six fixed indices. Empty sockets use `Sim.NO_WEAPON` and tier zero. `refresh_build()` recomputes mass, gyro, and adjacent alloys whenever a pick changes the rim. Use `preview_imbalance()` and `preview_alloy()` for hypothetical placements.
+- `open_draft()` samples the seeded run RNG. `pick()` accepts a weapon ID from the current hand and fuses owned copies in place. The HUD reports card and socket hit targets separately. A draft at a wave boundary schedules new spawns while preserving existing enemies and their original HP.
+- Projectiles, per-enemy hit cooldowns, and conditions use the same four-substep clock as contact. Capture projectile damage and condition DPS when fired or applied. Keep the launch reward timer independent from launch cooldown, and route all kills through `hurt()` so damage vulnerability, RPM, and refunds stay consistent.
+- `art.gd` loads the M2 textures by the paths in `docs/assets-m2.md`. Texture lookups, including misses, are cached. Import the merged sprites before checking the six-socket mount, fusion collar, alloy bridge, and effects on a phone.
+- The headless runner now runs idle, simple, and skilled policies on seeds 1 through 12. Its staged idle cases use the normal card-zero build, an empty bowl, and 3,500 RPM after the boundary pick. See `reports/T13-m2-code.md` for the baseline and M2 results.

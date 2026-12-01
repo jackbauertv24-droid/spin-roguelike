@@ -8,10 +8,10 @@ const CYAN := Color("#2ce8f5")
 const GOLD := Color("#ffe082")
 const RED := Color("#ff625e")
 const TRACK := Color("#424451")
-const WEAPON_NAMES := ["BONE SCYTHE", "MAGMA CLEAVER", "TESLA COIL"]
-const WEAPON_STATS := ["+120 RPM on kill", "1.85× damage", "Zaps and slows"]
 const NO_TARGET := -1
 const RESTART := -2
+const REFORGE := -3
+const SOCKET_TARGET := 10
 
 var wave_label: Label
 var timer_label: Label
@@ -22,6 +22,13 @@ var launch_label: Label
 var parry_label: Label
 var draft: Control
 var end_screen: Control
+var cards: Array[Dictionary] = []
+var draft_sockets: Array[Button] = []
+var gyro: Label
+var reforge_button: Button
+var last_hand: Array[int] = []
+var last_socket := -1
+var last_reforge := false
 var end_title: Label
 var end_stats: Label
 var end_icons: Control
@@ -54,12 +61,22 @@ func configure(stamp: String, art: Art) -> void:
 
 	draft = overlay()
 	label(draft, "BOLT A RIM WEAPON", T.DRAFT_TITLE, 42, HORIZONTAL_ALIGNMENT_CENTER)
-	for slot in WEAPON_NAMES.size():
-		var frame := card_rect(slot)
-		var card := button(draft, "", frame)
-		art.sprite(card, Art.WEAPONS[slot], 0, T.DRAFT_ICON_CENTER, T.DRAFT_ICON_SIZE)
-		label(card, WEAPON_NAMES[slot], T.DRAFT_NAME, 22, HORIZONTAL_ALIGNMENT_CENTER)
-		label(card, WEAPON_STATS[slot], T.DRAFT_STAT, 18, HORIZONTAL_ALIGNMENT_CENTER)
+	art.sprite(draft, Art.CORE, 0, T.BLUEPRINT_CENTER, T.CORE_SIZE)
+	draft_sockets = make_slots(draft, T.BLUEPRINT_CENTER)
+	gyro = label(draft, "", T.GYRO_LABEL, 23, HORIZONTAL_ALIGNMENT_CENTER)
+	gyro.modulate = CYAN
+	for slot in T.CARD_COUNT:
+		var card := button(draft, "", card_rect(slot))
+		var icon := art.sprite(card, Art.WEAPONS[0], 0, T.DRAFT_ICON_CENTER, T.DRAFT_ICON_SIZE)
+		var badge := label(card, "", T.CARD_BADGE, 14, HORIZONTAL_ALIGNMENT_CENTER)
+		badge.modulate = GOLD
+		badge.add_theme_stylebox_override("normal", style(Color("#463349"), GOLD, 12, 1))
+		cards.append({"icon": icon, "badge": badge,
+			"name": label(card, "", T.DRAFT_NAME, 20, HORIZONTAL_ALIGNMENT_CENTER),
+			"stat": label(card, "", T.DRAFT_STAT, 16, HORIZONTAL_ALIGNMENT_CENTER),
+			"mass": label(card, "", T.CARD_MASS, 15, HORIZONTAL_ALIGNMENT_CENTER),
+			"partner": label(card, "", T.CARD_PARTNER, 14, HORIZONTAL_ALIGNMENT_CENTER)})
+	reforge_button = button(draft, "REFORGE (-300 RPM)", T.REFORGE_RECT)
 
 	end_screen = overlay()
 	end_title = label(end_screen, "", T.END_TITLE, 58, HORIZONTAL_ALIGNMENT_CENTER)
@@ -73,6 +90,7 @@ func reset() -> void:
 	urgent_clock = 0.0
 	parry_flash = 0.0
 	draft.hide()
+	last_hand.clear()
 	end_screen.hide()
 	for icon in end_icons.get_children():
 		end_icons.remove_child(icon)
@@ -97,6 +115,9 @@ func sync(sim: Sim, dt: float, guard: float, art: Art) -> void:
 	var dim := parry_flash > 0.0
 	parry_flash = maxf(0.0, parry_flash - dt)
 	parry_label.modulate.a = T.AIM_DIM if dim else 1.0
+	if sim.phase == T.Phase.DRAFT and (not draft.visible or last_hand != sim.draft_hand
+			or last_socket != sim.target_socket or last_reforge != sim.draft_rerolled):
+		update_draft(sim, art)
 	draft.visible = sim.phase == T.Phase.DRAFT
 	if sim.phase == T.Phase.END and not end_screen.visible:
 		end_screen.show()
@@ -104,9 +125,8 @@ func sync(sim: Sim, dt: float, guard: float, art: Art) -> void:
 		end_title.modulate = GOLD if sim.won else RED
 		end_stats.text = "TIME  %s\nPEAK RPM  %d\nKILLS  %d\nPARRIES  %d" % [
 			clock_text(T.WAVE_COUNT * T.WAVE_TIME - remaining), roundi(sim.peak), sim.kills, sim.parries]
-		for index in sim.weapons.size():
-			var x := T.VIEW.x / 2.0 + (index - (sim.weapons.size() - 1) / 2.0) * T.END_ICON_GAP
-			art.sprite(end_icons, Art.WEAPONS[sim.weapons[index]], 0, Vector2(x, T.END_ICON_Y), T.END_ICON_SIZE)
+		art.sprite(end_icons, Art.CORE, 0, T.END_BLUEPRINT_CENTER, T.CORE_SIZE)
+		update_slots(make_slots(end_icons, T.END_BLUEPRINT_CENTER), sim, art, -1)
 	restart.disabled = guard > 0.0
 	queue_redraw()
 
@@ -130,12 +150,18 @@ func draw_pill(point: Vector2, fraction: float, fill: StyleBoxFlat) -> void:
 		bounds.size.x *= fraction
 		draw_style_box(fill, bounds)
 
-func target_at(point: Vector2, phase: int, guard: float) -> int:
-	if phase == T.Phase.DRAFT:
-		for slot in WEAPON_NAMES.size():
-			if card_rect(slot).has_point(point):
-				return slot
-	if phase == T.Phase.END and guard <= 0.0 and restart_rect().has_point(point):
+func target_at(point: Vector2, sim: Sim, guard: float) -> int:
+	if sim.phase == T.Phase.DRAFT:
+		for index in T.CARD_COUNT:
+			if card_rect(index).has_point(point):
+				return index
+		for slot in T.SOCKETS:
+			if sim.weapons[slot] == Sim.NO_WEAPON:
+				if point.distance_to(socket_center(T.BLUEPRINT_CENTER, slot)) <= T.BLUEPRINT_SLOT / 2.0:
+					return SOCKET_TARGET + slot
+		if sim.can_reforge() and T.REFORGE_RECT.has_point(point):
+			return REFORGE
+	if sim.phase == T.Phase.END and guard <= 0.0 and restart_rect().has_point(point):
 		return RESTART
 	return NO_TARGET
 
@@ -192,3 +218,63 @@ static func style(fill: Color, edge: Color, radius: int, width: int) -> StyleBox
 	box.set_corner_radius_all(radius)
 	box.set_border_width_all(width)
 	return box
+
+func update_draft(sim: Sim, art: Art) -> void:
+	last_hand = sim.draft_hand.duplicate()
+	last_socket = sim.target_socket
+	last_reforge = sim.draft_rerolled
+	reforge_button.disabled = not sim.can_reforge()
+	update_slots(draft_sockets, sim, art, sim.target_socket)
+	gyro.text = "BALANCED GYRO (-15% DRAIN)" if sim.balanced_gyro else ""
+	if sim.eccentricity > 0.0:
+		gyro.text = "LOPSIDED WHIP (+%d%% DAMAGE)" % roundi(sim.eccentricity * T.WOBBLE_DAMAGE * 100)
+	for index in T.CARD_COUNT:
+		var kind := sim.draft_hand[index]
+		var card := cards[index]
+		var owned := sim.weapons.has(kind)
+		var alloy := sim.preview_alloy(kind, sim.target_socket)
+		var imbalance := sim.preview_imbalance(kind, sim.target_socket).length()
+		var occupied := T.SOCKETS.size() - sim.weapons.count(Sim.NO_WEAPON) + int(not owned)
+		card.icon.texture = art.texture(Art.WEAPONS[kind])
+		card.icon.scale = T.DRAFT_ICON_SIZE / card.icon.texture.get_size() if card.icon.texture != null else Vector2.ONE
+		card.name.text = T.WEAPON_NAMES[kind].to_upper()
+		card.stat.text = T.WEAPON_STATS[kind]
+		card.mass.text = "%.1f MASS" % Sim.socket_mass(kind, 2 if owned else 1)
+		if imbalance <= T.GYRO_LIMIT + 1e-6 and occupied >= 2:
+			card.mass.text += "  ·  GYRO"
+		elif imbalance > T.IMBALANCE_BASE:
+			card.mass.text += "  ·  WHIP"
+		card.partner.text = "Alloy: + " + T.WEAPON_NAMES[Sim.partner(kind)]
+		card.badge.text = ("★ FUSE → TIER II" if owned else
+			("⚡ " + T.ALLOY_NAMES[alloy].to_upper() if alloy >= 0 else ""))
+
+		card.badge.visible = not card.badge.text.is_empty()
+
+static func socket_center(center: Vector2, slot: int) -> Vector2:
+	return center + Sim.local_direction(slot) * T.BLUEPRINT_RADIUS
+
+func make_slots(parent: Node, center: Vector2) -> Array[Button]:
+	var slots: Array[Button] = []
+	var dimensions := Vector2.ONE * T.BLUEPRINT_SLOT
+	for index in T.SOCKETS:
+		var item := button(parent, "", Rect2(socket_center(center, index) - dimensions / 2.0, dimensions))
+		var icon := Sprite2D.new()
+		icon.position = dimensions / 2.0
+		item.add_child(icon)
+		label(item, "", T.SLOT_TIER, 14, HORIZONTAL_ALIGNMENT_CENTER)
+		slots.append(item)
+	return slots
+
+func update_slots(slots: Array[Button], sim: Sim, art: Art, selected: int) -> void:
+	for index in T.SOCKETS:
+		var item := slots[index]
+		var kind := sim.weapons[index]
+		var tier := sim.socket_tier[index]
+		var icon: Sprite2D = item.get_child(0)
+		var tier_label: Label = item.get_child(1)
+		icon.texture = art.texture(Art.WEAPONS[kind]) if kind != Sim.NO_WEAPON else null
+		icon.scale = Vector2.ONE * float(T.SOCKET_ICON_SCALE[maxi(0, tier - 1)])
+		tier_label.text = "II" if tier == 2 else ""
+		tier_label.modulate = GOLD
+		var border := CYAN if index == selected else (GOLD if tier == 2 else TRACK)
+		item.add_theme_stylebox_override("normal", style(Color("#23212f"), border, 32, 2))

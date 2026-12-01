@@ -9,7 +9,12 @@ const BOWL := "res://assets/world/arena_bowl.png"
 const CORE := "res://assets/player/player_core.png"
 const ENEMIES := ["res://assets/enemies/enemy_clay_pot.png", "res://assets/enemies/enemy_saw_top.png"]
 const WEAPONS := ["res://assets/weapons/weapon_bone_scythe.png",
-	"res://assets/weapons/weapon_magma_cleaver.png", "res://assets/weapons/weapon_tesla_coil.png"]
+	"res://assets/weapons/weapon_magma_cleaver.png", "res://assets/weapons/weapon_tesla_coil.png",
+	"res://assets/weapons/weapon_iron_anchor.png", "res://assets/weapons/weapon_grapple_hook.png",
+	"res://assets/weapons/weapon_mirror_buckler.png", "res://assets/weapons/weapon_frost_obelisk.png",
+	"res://assets/weapons/weapon_plague_censer.png", "res://assets/weapons/weapon_inferno_nozzle.png",
+	"res://assets/weapons/weapon_saw_chakram.png", "res://assets/weapons/weapon_hellfire_mortar.png",
+	"res://assets/weapons/weapon_dynamo_thruster.png"]
 const AIM := "res://assets/vfx/vfx_aim_chevron.png"
 const AURA := "res://assets/vfx/vfx_overdrive_aura.png"
 const PARRY := "res://assets/vfx/vfx_parry_ring.png"
@@ -17,12 +22,22 @@ const SPARK := "res://assets/vfx/vfx_spark_burst.png"
 const SHARD := "res://assets/vfx/vfx_pot_shard.png"
 const LIGHTNING := "res://assets/vfx/vfx_lightning_arc.png"
 
+const COLLAR := "res://assets/vfx/vfx_fusion_collar.png"
+const ARC := "res://assets/vfx/vfx_synergy_arc.png"
+const NOVA := "res://assets/vfx/vfx_synergy_nova.png"
+const FLAME := "res://assets/vfx/vfx_flame_jet.png"
+const CHAKRAM := "res://assets/vfx/vfx_proj_chakram.png"
+const SHELL := "res://assets/vfx/vfx_mortar_shell.png"
+
 var textures := {}
 var dynamic: Node2D
 var effects: Node2D
 var top: Node2D
 var enemy_sprites := {}
 var weapon_sprites: Array[Sprite2D] = []
+var collars: Array[Sprite2D] = []
+var bridges: Array[Sprite2D] = []
+var projectile_sprites := {}
 var chevrons: Array[Sprite2D] = []
 var aura: Sprite2D
 var ring: Sprite2D
@@ -31,7 +46,7 @@ var aim_flash := 0.0
 var flashed_direction := Vector2.ZERO
 
 func _ready() -> void:
-	for path in [BACKDROP, BOWL, CORE, AIM, AURA, PARRY, SPARK, SHARD, LIGHTNING] + ENEMIES + WEAPONS:
+	for path in [BACKDROP, BOWL, CORE, AIM, AURA, PARRY, SPARK, SHARD, LIGHTNING, COLLAR, ARC, NOVA, FLAME, CHAKRAM, SHELL] + ENEMIES + WEAPONS:
 		texture(path)
 	sprite(self, BACKDROP, -10, T.VIEW / 2.0, T.BACKDROP_SIZE)
 	sprite(self, BOWL, -5, T.CENTER, T.BOWL_SIZE)
@@ -62,6 +77,9 @@ func reset(sim: Sim) -> void:
 		dynamic.queue_free()
 	enemy_sprites.clear()
 	weapon_sprites.clear()
+	collars.clear()
+	bridges.clear()
+	projectile_sprites.clear()
 	chevrons.clear()
 	aim_flash = 0.0
 	wobble_clock = 0.0
@@ -73,6 +91,24 @@ func reset(sim: Sim) -> void:
 	ring = sprite(dynamic, PARRY, 7, sim.position, T.PARRY_SIZE)
 	top = Node2D.new()
 	dynamic.add_child(top)
+	for slot in T.SOCKETS:
+		var mount := Sim.local_direction(slot) * T.PLAYER_RADIUS
+		var next := Sim.local_direction((slot + 1) % T.SOCKETS.size()) * T.PLAYER_RADIUS
+		var bridge := sprite(top, ARC, 4, (mount + next) / 2.0)
+		bridge.rotation = mount.angle_to_point(next)
+		bridge.scale = Vector2.ONE * mount.distance_to(next) / T.ARC_ART_SPAN
+		bridges.append(bridge)
+		collars.append(sprite(top, COLLAR, 4, mount, T.COLLAR_SIZE))
+	for slot in T.SOCKETS:
+		var mount := Sim.local_direction(slot) * T.PLAYER_RADIUS
+		var weapon := Sprite2D.new()
+		weapon.centered = false
+		weapon.offset = T.WEAPON_ORIGIN
+		weapon.position = mount
+		weapon.rotation = slot * T.SOCKET_STEP + PI / 2.0
+		weapon.z_index = 4
+		top.add_child(weapon)
+		weapon_sprites.append(weapon)
 	sprite(top, CORE, 5, Vector2.ZERO, T.CORE_SIZE)
 	for index in T.AIM_COUNT:
 		chevrons.append(sprite(dynamic, AIM, 6, Vector2.ZERO, T.AIM_SIZE))
@@ -81,6 +117,15 @@ func reset(sim: Sim) -> void:
 	sim.shattered.connect(shatter)
 	sim.lightning.connect(zap)
 	sim.parry_feedback.connect(parry_effect)
+	sim.nova.connect(nova_effect)
+	sim.flame.connect(flame_effect)
+	sim.fusion.connect(func(point: Vector2) -> void:
+		var item := sprite(effects, SPARK, 7, point)
+		item.scale *= T.FUSION_SPARK_SCALE
+		item.modulate = T.ALLOY_COLORS[T.Alloy.SOLAR]
+		fade(item, T.SPARK_TIME))
+	sim.alloy_forged.connect(func(alloy: int) -> void:
+		floating_label(top.position, "ALLOY: %s!" % T.ALLOY_NAMES[alloy].to_upper(), T.ALLOY_COLORS[alloy]))
 
 func sync(sim: Sim, input: InputState, dt: float, topple_progress: float) -> void:
 	for enemy in enemy_sprites.keys():
@@ -97,17 +142,9 @@ func sync(sim: Sim, input: InputState, dt: float, topple_progress: float) -> voi
 			var growth := clampf(enemy.age / T.SPAWN_GRACE, 0.0, 1.0)
 			item.scale = T.ENEMY_SIZE[enemy.kind] / item.texture.get_size() * growth
 		item.modulate = Color(1.0, 0.32, 0.32) if enemy.telegraphing() else Color.WHITE
-	while weapon_sprites.size() < sim.weapons.size():
-		var item := sprite(top, WEAPONS[sim.weapons[weapon_sprites.size()]], 4, Vector2.ZERO)
-		item.centered = false
-		item.offset = T.WEAPON_ORIGIN
-		item.scale = Vector2.ONE * T.WEAPON_SCALE
-		weapon_sprites.append(item)
-	for slot in weapon_sprites.size():
-		var direction := sim.socket_direction(slot)
-		weapon_sprites[slot].position = direction.rotated(-sim.angle) * T.PLAYER_RADIUS
-		weapon_sprites[slot].rotation = direction.angle() - sim.angle + PI / 2.0
-	top.position = sim.position
+	sync_rim(sim)
+	sync_projectiles(sim)
+	top.position = sim.position - sim.heavy_direction() * (T.WOBBLE_VISUAL * sim.eccentricity)
 	top.rotation = sim.angle
 	top.scale = Vector2.ONE.lerp(T.TOPPLE_SQUASH, topple_progress)
 	if sim.rpm < T.DANGER_RPM and sim.phase == T.Phase.PLAY:
@@ -170,13 +207,16 @@ func parry_effect(result: StringName, point: Vector2) -> void:
 	fade(item, T.PARRY_BURST_TIME if burst else T.PARRY_FIZZLE_TIME)
 
 func popup(point: Vector2, amount: float, overdrive: bool) -> void:
+	floating_label(point, "%d" % roundi(amount), Color("#ffe082") if overdrive else Color.WHITE)
+
+func floating_label(point: Vector2, message: String, color: Color) -> void:
 	var label := Label.new()
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.z_index = 9
-	label.text = "%d" % roundi(amount)
+	label.text = message
 	label.position = point
 	label.add_theme_font_size_override("font_size", 24)
-	label.add_theme_color_override("font_color", Color("#ffe082") if overdrive else Color.WHITE)
+	label.add_theme_color_override("font_color", color)
 	label.add_theme_color_override("font_outline_color", Color.BLACK)
 	label.add_theme_constant_override("outline_size", 5)
 	effects.add_child(label)
@@ -188,3 +228,51 @@ func fade(item: CanvasItem, duration: float) -> Tween:
 	tween.tween_property(item, "modulate:a", 0.0, duration)
 	tween.tween_callback(item.queue_free)
 	return tween
+
+func sync_rim(sim: Sim) -> void:
+	for slot in T.SOCKETS:
+		var kind := sim.weapons[slot]
+		var fused := sim.socket_tier[slot] == 2
+		var item := weapon_sprites[slot]
+		item.visible = kind != Sim.NO_WEAPON
+		if item.visible:
+			item.texture = texture(WEAPONS[kind])
+			item.scale = Vector2.ONE * (T.WEAPON_TIER2_SCALE if fused else T.WEAPON_SCALE)
+			item.modulate = T.WEAPON_TIER2_TINT if fused else Color.WHITE
+		collars[slot].visible = fused
+		var alloy := sim.alloy_edges[slot]
+		bridges[slot].visible = alloy >= 0
+		if alloy >= 0:
+			bridges[slot].modulate = T.ALLOY_COLORS[alloy]
+
+func sync_projectiles(sim: Sim) -> void:
+	for shot in projectile_sprites.keys():
+		if not sim.projectiles.has(shot):
+			projectile_sprites[shot].queue_free()
+			projectile_sprites.erase(shot)
+	for shot in sim.projectiles:
+		if not projectile_sprites.has(shot):
+			var is_disc := shot.kind == T.Weapon.CHAKRAM
+			var size := Vector2.ONE * shot.radius * 2.0 / (T.CHAKRAM_ART_FILL if is_disc else T.MORTAR_ART_FILL)
+			var item := sprite(dynamic, CHAKRAM if is_disc else SHELL, 6, shot.position, size)
+			if shot.burn_dps > 0.0:
+				item.modulate = T.ALLOY_COLORS[T.Alloy.CYCLONE]
+			projectile_sprites[shot] = item
+		var item: Sprite2D = projectile_sprites[shot]
+		item.position = shot.position
+		item.rotation = shot.angle
+
+func nova_effect(point: Vector2, radius: float, tint: Color) -> void:
+	var item := sprite(effects, NOVA, 7, point)
+	item.scale = Vector2.ONE * radius * 2.0 / T.NOVA_ART_DIAMETER
+	item.modulate = tint
+	fade(item, T.PARRY_BURST_TIME)
+
+func flame_effect(point: Vector2, direction: Vector2, tint: Color) -> void:
+	var item := sprite(effects, FLAME, 7, point)
+	item.centered = false
+	item.offset = T.FLAME_ORIGIN
+	item.rotation = direction.angle() + PI / 2.0
+	item.scale = Vector2.ONE * T.FLAME_SCALE
+	item.modulate = tint
+	fade(item, T.SPARK_TIME)
