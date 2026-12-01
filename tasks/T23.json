@@ -1,0 +1,3 @@
+{ "id": "T23", "title": "QA: bosses and share actions on the live build", "agent": "codex", "role": "qa", "session": "resume", "deps": ["T22"],
+  "allowed": ["tools/playtest.mjs", "reports/T23-qa-bosses-share.md", "docs/roles/qa.md"],
+  "deliverables": ["reports/T23-qa-bosses-share.md"], "gates": ["result-json"] }

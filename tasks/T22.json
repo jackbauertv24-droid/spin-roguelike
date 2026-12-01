@@ -1,0 +1,3 @@
+{ "id": "T22", "title": "Fix share/copy actions; QA jump-to-boss URL hooks", "agent": "codex", "role": "engineer", "session": "resume",
+  "allowed": ["game/**", "reports/T22-share-and-qa-hooks.md", "docs/roles/engineer.md", "docs/design-m4.md"],
+  "deliverables": ["reports/T22-share-and-qa-hooks.md"], "gates": ["godot-tests", "result-json"] }
