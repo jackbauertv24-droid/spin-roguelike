@@ -85,7 +85,22 @@ Generated with `node tools/metrics.mjs <runs-dir>` from each run's `run.meta` an
 | T03 sprite test | Codex | 3.9 | 33,702 | 0 | yes | S | real alpha |
 | T04 M1 art | Codex | 11.9 | 156,807 | 0 | yes | S | 14 sprites, 1.0 MB |
 | T05 M1 code | Codex | 8.3 | 69,764 | 0 | yes (62 tests pass, CI smoke OK) | S | 1,350 lines; first build playable |
+| T09 tuning (**resumed** T05 session) | Codex | 3.3 | 103,076 | 0 | yes (127 tests pass; balance table re-run by coordinator) | S | vs fresh T05: 2.5× faster, 1.5× tokens (context re-sent) |
 | T07 play test | agy | 28.0 | 205,185 | 0 | partly: script works, but its report overclaimed a full run that its screenshots don't show | M | tested on live, placeholder and broken builds |
+
+## 6b. Token usage timeline
+
+A private script (it reads each agent's local state) builds a per-event usage timeline: Codex per turn (with its
+5-hour and weekly quota %), Claude per message, agy and OpenCode per run. It writes a CSV plus an hourly summary of
+total tokens, non-cached tokens and output per agent. Use it to learn each subscription's quota behaviour before
+assigning work. First observations (12-01):
+
+- **The coordinator's raw token count is dominated by cache reads** of its long conversation (~46M total, ~0.7M
+  non-cached over ~6 h). Long coordinator sessions are expensive even when cached; keep briefs and reports in files.
+- **Resuming a Codex session re-sends its whole context each turn** (T09 resumed T05: ~1.8M input, ~95% cached).
+  Cheap on quota so far, but watch the context window.
+- Codex quota: a heavy hour (art + code, ~6.5M tokens, mostly cached) used ~18% of a 5-hour window and ~1% of the week.
+- agy reports only per-run totals; its quota % is not exposed by the CLI.
 
 ## 6. Lessons learned (newest last)
 
@@ -120,6 +135,8 @@ Generated with `node tools/metrics.mjs <runs-dir>` from each run's `run.meta` an
 
 | 12-01 | **Verify reports against artifacts.** agy's T07 report said a full run ended on "BOWL CLEARED!", but neither saved storyboard shows an end screen (one timed out, one stopped early at 0:55). | Reviewer checks claims against screenshots and logs, not the report text. |
 | 12-01 | Automated QA found a real balance problem before the owner played: idling with blades sustains 15,000 RPM Overdrive, so the game plays itself. | Keep the play-test storyboard in CI; feed its observations into the tuning round. |
+
+| 12-01 | **Hybrid sessions, first data point:** the resumed engineer session did the tuning round in 3.3 min (fresh T05: 8.3 min) but used ~1.5× the tokens, because each turn re-sends its accumulated context. | Resume for follow-ups on the same code (speed wins); start fresh at milestone boundaries (context cost). |
 
 ## 7. Open questions
 

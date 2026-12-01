@@ -11,6 +11,7 @@
 | T05-X | Cross-check of the M1 code | — | dropped: OpenCode suspended; Claude reviews in T06 | |
 | T06 | Review, merge, playable M1 on Pages | Claude (coordinator) | blocked by T04, T05 | |
 | T08 | CI visual check: headless Chromium loads every build, fails on errors, publishes a screenshot | Claude (coordinator) | done | |
+| T09 | M1 tuning round: idle must not win, launch kills a pot, balance sim | Codex (engineer, resumed session) | done | [T09](reports/T09-tuning.md) |
 | T07 | Automated play test: Playwright storyboard of a real run, wired into CI | agy (QA) | done (end-screen detection flaky) | [T07](reports/T07-playtest.md) |
 
 ## Milestones
