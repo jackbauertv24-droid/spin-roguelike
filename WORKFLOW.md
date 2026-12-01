@@ -13,9 +13,9 @@ Last updated: 2026-11-30 (Stage 0, research rounds 1–2 complete).
 | Agent | CLI | Strengths (observed) | Weaknesses (observed) | Current role |
 |---|---|---|---|---|
 | **Claude** (Opus 5.5) | Claude Code | Coordination, shell, git/gh, CI, web search, reads images | Cannot generate images; context fills if every report is pasted in | Coordinator, integrator, reviewer |
-| **agy** (Gemini 4) | `agy` 1.5.18 (Antigravity) | Image generation (tested), web search, vision, thorough, self-checks, can run Godot and a headless browser | Slow (~10 min for research); wanders (searched the whole filesystem, wrote a test image to its private folder) | Artist, designer |
-| **Codex** (GPT-6) | `codex` 0.172 | Very fast (~1 min research), cites sources, follows file rules exactly | Its OS sandbox may be unavailable on some hosts (it then runs unsandboxed); image generation claimed, not yet tested | Engineer |
-| **OpenCode** | `opencode` 1.18.30 (any configured provider; free OpenCode models also available) | Careful, detailed specs, follows rules | No image generation; weak web (page fetch only, hits CAPTCHAs); no browser | Docs/specs, second reviewer (tentative) |
+| **agy** (Gemini 4) | `agy` 1.5.18 (Antigravity) | Image generation (tested), web search, vision, thorough, self-checks, can run Godot and a headless browser | Slow (~10 min for research); wanders (searched the whole filesystem, wrote a test image to its private folder); images are opaque JPEG | Designer |
+| **Codex** (GPT-6) | `codex` 0.172 | Very fast (1–4 min), cites sources, follows file rules exactly; **image generation with real transparent PNGs** (tested), records its prompts | Its OS sandbox may be unavailable on some hosts (it then runs unsandboxed) | Engineer, artist |
+| **OpenCode** | `opencode` 1.18.30 (any configured provider; free OpenCode models also available) | Careful, detailed specs, follows rules | No image generation; weak web (page fetch only, hits CAPTCHAs); no browser | Cross-checker (design and code review) |
 
 ## 2. How to call each agent (non-interactive)
 
@@ -73,9 +73,14 @@ All runs go through `tools/dispatch.sh <agent> <workdir> <outdir> "<prompt>"`. I
 | 11-30 | Self-scoring is unreliable: agy scored its own pick 40/40. Codex wrote testable criteria (e.g. "4 of 5 viewers explain it from a 3-second muted clip") and scored itself 14/16. | Don't let the author score its own concept; have a different agent or the owner score against the checklist. |
 | 11-30 | Codex included its image prompt in the report, which makes the art reproducible. | Require every image deliverable to include its prompt and tool. |
 
+| 11-30 | **T03: Codex produced real transparent 512×512 RGBA sprites** in the mock-up's style, verified its own alpha, and reported its prompts. Took 4 min. | **Codex is the artist.** agy stays designer. |
+| 11-30 | Codex's image tool keeps a copy of each generation in its own state folder. | Deliverables still go only to the named output folder; the cached copies are not part of the project. |
+| 11-30 | Keeping two copies of the playbook (private and repo) drifts. | The repo's `WORKFLOW.md` is the master; host specifics stay in the private notes. |
+| 11-30 | OpenCode's best use is **cross-checking** (owner's idea): a different model reviewing another agent's design or code for ambiguities and gaps, not redoing it. | Add an "-X" cross-check task after key deliverables (T02-X design, T05-X code). |
+
 ## 7. Open questions
 
-- Codex image generation works (round 2). Still open: can either artist produce transparent, style-consistent sprite sets?
+- Codex sprites are transparent and on-style (T03). Still open: does the style hold across a full set of ~15 images?
 - Best artist pipeline: agy plus cut-out, or Codex transparent PNG?
 - Can OpenCode be a useful reviewer, and are the free OpenCode models good enough for cheap tasks?
 - How well do handoffs via repo files work in practice (art → code)?
