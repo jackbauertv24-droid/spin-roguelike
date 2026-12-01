@@ -1,0 +1,51 @@
+# DEADSPIN — M5 Asset List & Visual Style Guide ("Web Polish: Cores & Hint Icons")
+
+**Rule:** Every Idol Core inside the arena world and every onboarding hint icon **must** be an AI-generated raster image loaded as a Godot `Sprite2D`. **Zero** code-drawn world shapes, lines, circles, polygons, or gradients are allowed in the arena. (UI chrome—HUD bars, radial RPM gauge, Draft/End button frames, Core selector borders, hint banner backgrounds, FPS overlay pill, and text labels—may be code-drawn via Godot `Control` / `StyleBox` nodes.)
+
+---
+
+## 1. Style
+
+M5 inherits the exact visual language, camera rules, and master palette of `docs/assets.md` (M1), `docs/assets-m2.md` (M2), and `docs/assets-m3.md` (M3) so the `3` new unlockable Idol Cores and `3` contextual onboarding hint icons sit seamlessly alongside the `41` existing M1–M3 sprites:
+
+- **Camera Angle:** **Strict `90°` orthographic top-down (`bird's-eye overhead`)**. Idol Cores rotate continuously up to `26 rad/s` in-game with `6` radial weapons bolted around their perimeter; reject any `3/4` perspective tilt or side-wall foreshortening.
+- **Line Weight & Cel Shading:** Bold black India-ink outer contour (`3–5 px` after downscaling) for instant silhouette recognition on a `360–430 px` CSS-width phone screen, paired with clean 2-to-3-tone cel-shaded metallic/crystal bevels and crisp specular edge highlights. Avoid noisy micro-filigree that muddies during high-RPM rotation or when hint icons scale down to `48×48 px`.
+- **Zenithal Lighting & Zero Cast Shadows:** Overhead key light with self-lit emissive core accents only; **zero directional drop shadows** outside any transparent sprite's silhouette.
+- **Palette Accents for M5 Idol Cores & Hints (paired with M1 Master Palette `#E8B243` Brass, `#1E1D28` Basalt, `#B8252E` Crimson, `#2CE8F5` Cyan, `#FFE082` Specular Gold):**
+  - **Glass Idol Prismatic Diamond & Magenta:** `#BFF9FF` / `#FF62D8` / `#FFFFFF` refractive crystal facets set inside `#E8B243` burnished-brass rim socket brackets (`player/core_glass.png`)
+  - **Bastion Idol Fortress Iron & Ward Amber:** `#2C2A38` / `#5C6672` thick riveted gunmetal armor plates with `#FF9E1B` / `#FFE082` molten ward runes inside `#E8B243` brass clamps (`player/core_bastion.png`)
+  - **Surge Idol Overclocked Copper & Astral Volt:** `#C97A34` / `#2CE8F5` / `#B85CFF` twin copper dynamo coils and arc-lightning vents inside `#E8B243` brass clamps (`player/core_surge.png`)
+
+### Reusable Base Prompt Prefix (Unchanged from M1)
+
+Prepend this exact **Base Prompt Prefix** verbatim to every M5 prompt, followed by the asset-specific suffix in Section 2 and `Isolated single object centered on a completely transparent background.`:
+
+> **Base Prompt Prefix:**  
+> `Strict 90-degree orthographic top-down overhead 2D game sprite, hand-inked dark-fantasy arcade comic art style, bold crisp black India-ink outer outline, clean cel-shaded metallic bevels and painterly highlights, zenithal overhead lighting, no directional cast drop shadow, high-contrast silhouette readable at small mobile scale, palette of burnished brass (#E8B243), dark basalt slate (#1E1D28), demon crimson (#B8252E), and glowing arcane cyan (#2CE8F5).`
+
+### Geometry, Centering, PNG Gate & Size-Optimization Contract
+
+1. **Core `0` Reuse ("Only New Images Needed"):** Starter **Core `0` (*Brass Idol*)** reuses existing `player/player_core.png` (`128×128`). Impact particles in M5 also reuse existing `vfx_spark_burst.png`, `vfx_pot_shard.png`, `vfx_aim_chevron.png`, `vfx_parry_ring.png`, and `vfx_synergy_nova.png`. Only the **`6` new PNGs** in Section 2 are generated in M5.
+2. **Idol Core Socket & Rim Contract (`128×128`):** Every `player/core_*.png` must match `player/player_core.png`'s exact footprint: concentric circular war-top centered within **`±2 px` of `(64, 64)`**, **`112 px` outer diameter** (`>= 8 px` clear `0`-alpha border on all sides; rendered at `84×84 px` in-world and `60×60 px` in End Screen Core cards), featuring **6 evenly spaced burnished-brass rim socket notches at `0°, 60°, 120°, 180°, 240°, 300°`** so all `12` rim weapons, `vfx_fusion_collar.png`, and `vfx_synergy_arc.png` align identically across all 4 Cores.
+3. **Onboarding Hint Icon Contract (`96×96`):** Every `ui/hint_*.png` is centered within `±2 px` of `(48, 48)` inside an `80×80 px` visual bounds (`>= 8 px` clear `0`-alpha outer margin on all 4 edges; rendered at `48×48 px` inside HUD hint banners), with **no embedded text or letters** inside the image.
+4. **Strict `png-assets` Gate Rules (`color_type = 6` Gotcha):**
+   - `world/bg_pedestal.png` remains the **only** opaque PNG in `game/assets/`.
+   - Every new M5 PNG—and **any existing transparent PNG re-saved during size optimization**—**must** be saved as **`8-bit truecolor RGBA` (`PNG IHDR color_type = 6`, `bit_depth = 8`)** with **`alpha == 0` at all four corner pixels** (`(0,0)`, `(W-1,0)`, `(0,H-1)`, `(W-1,H-1)`). **Never** save transparent sprites as palette-indexed PNG (`color_type = 3`), because `tools/verify.mjs` enforces `ct === 6` on all non-opaque files.
+5. **Existing Sprite Optimization (`< 2.5 MB` Total `game/assets/` Budget):**
+   - Currently `game/assets/` totals `2.78 MB`, of which `1.83 MB` (`66%`) sits in just four backdrop/bowl files: `world/arena_bowl_foundry.png` (`550 KB`), `world/arena_bowl_sanctum.png` (`544 KB`), `world/arena_bowl.png` (`529 KB`), and `world/bg_pedestal.png` (`203 KB`), plus `vfx/vfx_overdrive_aura.png` (`93 KB`).
+   - In **T27**, optimize those large existing PNGs **in-place** (for example: zeroing RGB channels on `alpha == 0` pixels, gently posterizing/quantizing RGB bit noise in memory while **writing back `8-bit RGBA` `color_type = 6`** with maximum lossless zlib/deflate filtering—preserving exact pixel dimensions, `r = 296 px` bowl wall seams, floor luminance, and `alpha == 0` corners on bowls, and keeping `bg_pedestal.png` `720×1280` opaque) so **all `47` PNGs across M1–M5 (`41` existing + `6` new) total `< 2.5 MB` on disk** (target `~1.7–2.2 MB`, well inside the `6.0 MB` hard gate) and report before/after byte totals in `reports/T27-m5-art.md`.
+
+---
+
+## 2. Asset list
+
+All paths live under `game/assets/` (`res://assets/` in Godot). All `6` new M5 PNGs together must total **`< 180 KB`** on disk.
+
+| # | File Path (`game/assets/...`) | Purpose | Pixel Size | Transparent BG | Short Visual Description & Subject Prompt Suffix |
+|---:|---|---|---|---|---|
+| 1 | `player/core_glass.png` | Unlockable Core `1`: **Glass Idol** (`2x` RPM gain, fragile crystal hull) | `128×128` | **Yes** (`8-bit RGBA`) | Circular ornate prismatic-crystal and obsidian-glass war-top seen straight from above (`112 px` outer diameter centered at `(64, 64)`), built from razor-faceted translucent diamond-cyan and radiant magenta crystal shards (`#BFF9FF` / `#2CE8F5` / `#FF62D8` with crisp specular white highlights and dark ink facet lines) around a blazing star-prism spindle, framed by **6 evenly spaced burnished-brass (`#E8B243`) rim socket notches every `60°`** (`0°, 60°, 120°, 180°, 240°, 300°`). Use `game/assets/player/player_core.png` as exact outer diameter and 6-socket landmark reference. No text. |
+| 2 | `player/core_bastion.png` | Unlockable Core `2`: **Bastion Idol** (heavy juggernaut, counter-slam armor) | `128×128` | **Yes** (`8-bit RGBA`) | Circular heavy fortress-armored war-top seen straight from above (`112 px` outer diameter centered at `(64, 64)`), forged from thick overlapping blackened-iron and brushed gunmetal-steel bastion plates (`#2C2A38` / `#5C6672` / `#BCC6D0`) with heavy dome rivets and a glowing molten-amber ward rune ring (`#FF9E1B` / `#FFE082`) around a heavy bronze anvil spindle, framed by **6 evenly spaced burnished-brass (`#E8B243`) rim socket notches every `60°`** (`0°, 60°, 120°, 180°, 240°, 300°`). Use `game/assets/player/player_core.png` as exact outer diameter and 6-socket landmark reference. No text. |
+| 3 | `player/core_surge.png` | Unlockable Core `3`: **Surge Idol** (hyper-dash turbine & weapon overclock) | `128×128` | **Yes** (`8-bit RGBA`) | Circular arcane-dynamo and starstone turbine war-top seen straight from above (`112 px` outer diameter centered at `(64, 64)`), featuring 3 curved copper induction coils (`#C97A34`), dark starstone rotor vents (`#1E1D28`), and crackling electric-cyan and violet plasma arcs (`#2CE8F5` / `#B85CFF`) spiraling around a white-hot capacitor core (`#FFFFFF`), framed by **6 evenly spaced burnished-brass (`#E8B243`) rim socket notches every `60°`** (`0°, 60°, 120°, 180°, 240°, 300°`). Use `game/assets/player/player_core.png` as exact outer diameter and 6-socket landmark reference. No text. |
+| 4 | `ui/hint_launch.png` | Contextual Hint `1` icon: Pull back & release slingshot gesture | `96×96` | **Yes** (`8-bit RGBA`) | Crisp comic-ink arcade gesture emblem (`80×80 px` centered at `(48, 48)`): a small golden spinning top silhouette (`#E8B243`) at center with a taut glowing cyan-and-gold slingshot pull-back tension line (`#2CE8F5` / `#FFE082`) drawn downward-left and a bold blazing specular-gold launch arrow (`#FFE082` / `#FF9E1B`) rocketing upward-right, bold black India-ink contour, instant readability at `48×48 px` mobile scale. No text or letters. |
+| 5 | `ui/hint_parry.png` | Contextual Hint `2` icon: Tap on impact Spark-Parry flash | `96×96` | **Yes** (`8-bit RGBA`) | Crisp comic-ink arcade parry emblem (`80×80 px` centered at `(48, 48)`): an electric-cyan 8-point arcane shockwave shield ring (`#2CE8F5` / `#BFF9FF`) with a bright white-gold impact starburst (`#FFFFFF` / `#FFE082`) deflecting a jagged crimson saw-tooth edge (`#B8252E`), bold black India-ink contour, instant readability at `48×48 px` mobile scale. No text or letters. |
+| 6 | `ui/hint_socket.png` | Contextual Hint `3` icon: Rim socket placement & duplicate fusion | `96×96` | **Yes** (`8-bit RGBA`) | Crisp comic-ink arcade forge-socket emblem (`80×80 px` centered at `(48, 48)`): two adjacent burnished-brass rim socket brackets (`#E8B243`) linked by a glowing golden-cyan synergy arc (`#FFE082` / `#2CE8F5`) and crowned with a radiant gold fusion star-crest (`#FFE082`) at top-center, bold black India-ink contour, instant readability at `48×48 px` mobile scale. No text or letters. |
