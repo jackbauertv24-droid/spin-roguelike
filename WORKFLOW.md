@@ -15,7 +15,7 @@ Last updated: 2026-11-30 (Stage 0, research rounds 1–2 complete).
 | **Claude** (Opus 5.5) | Claude Code | Coordination, shell, git/gh, CI, web search, reads images | Cannot generate images; context fills if every report is pasted in | Coordinator, integrator, reviewer |
 | **agy** (Gemini 4) | `agy` 1.5.18 (Antigravity) | Image generation (tested), web search, vision, thorough, self-checks, can run Godot and a headless browser | Slow (~10 min for research); wanders (searched the whole filesystem, wrote a test image to its private folder); images are opaque JPEG | Designer |
 | **Codex** (GPT-6) | `codex` 0.172 | Very fast (1–4 min), cites sources, follows file rules exactly; **image generation with real transparent PNGs** (tested), records its prompts | Its OS sandbox may be unavailable on some hosts (it then runs unsandboxed) | Engineer, artist |
-| **OpenCode** | `opencode` 1.18.30 (any configured provider; free OpenCode models also available) | Careful, detailed specs, follows rules | No image generation; weak web (page fetch only, hits CAPTCHAs); no browser | Cross-checker (design and code review) |
+| **OpenCode** | `opencode` 1.18.30 (one configured provider; free OpenCode models also available) | Fine on small, concrete tasks (writes a file in ~13 s); careful prose in research round 1–2 | **Unreliable on long analytical tasks:** the configured model spent its whole 16k output budget on reasoning and wrote nothing, 3 times in a row (even at `--variant low`); very slow on research (~20 min); no image generation; weak web; no browser | **Suspended** (no role) |
 
 ## 2. How to call each agent (non-interactive)
 
@@ -81,10 +81,12 @@ All runs go through `tools/dispatch.sh <agent> <workdir> <outdir> "<prompt>"`. I
 | 12-01 | **Exit code 0 does not mean the deliverable exists.** OpenCode's default reasoning used its whole 16k output budget thinking (finish reason `length`), twice, and exited 0 with no file. | After every run, check the output file exists and the finish reason. For OpenCode use `--variant low` (set via the private env), and tell it to write a first version early. |
 | 12-01 | CI smoke test (headless Chromium, phone viewport) loads every web build in ~4 s, fails on any error, and publishes a screenshot next to the game. | Automatic first line of QA; the owner plays only builds that passed. |
 
+| 12-01 | **OpenCode suspended.** Its only planned role (cross-checking design and code) is exactly the kind of long analytical task it fails at with the configured model. Small tasks work, but every small task it could do, another agent already does faster. | Removed from the rota. Revisit only with a different model/provider (e.g. one of OpenCode's free models or another endpoint), tested first on a small cross-check. |
+
 ## 7. Open questions
 
 - Codex sprites are transparent and on-style (T03). Still open: does the style hold across a full set of ~15 images?
 - Best artist pipeline: agy plus cut-out, or Codex transparent PNG?
-- Can OpenCode be a useful reviewer, and are the free OpenCode models good enough for cheap tasks?
+- OpenCode (suspended): would a different model behind it make it a usable cross-checker? Test on a small, scoped review before re-assigning.
 - How well do handoffs via repo files work in practice (art → code)?
 - Is the coordinator's context a bottleneck over a long project? (Mitigation: agents write full reports to files; the coordinator reads summaries.)
