@@ -43,6 +43,7 @@ const CHAKRAM := "res://assets/vfx/vfx_proj_chakram.png"
 const SHELL := "res://assets/vfx/vfx_mortar_shell.png"
 
 var textures := {}
+static var missing_warned := {}
 var shared_atlas: ImageTexture
 var atlas_count := 0
 var backdrop: Sprite2D
@@ -148,8 +149,9 @@ func texture(path: String) -> Texture2D:
 		var loaded: Texture2D
 		if ResourceLoader.exists(path, "Texture2D"):
 			loaded = load(path) as Texture2D
-		if loaded == null:
-			push_warning("Missing sprite: " + path)
+		if loaded == null and not missing_warned.has(path):
+			missing_warned[path] = true
+			print("WARNING: Missing sprite: " + path)
 		textures[path] = loaded
 	return textures[path]
 

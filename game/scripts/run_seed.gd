@@ -127,8 +127,10 @@ static func sanitize_meta(data: Variant) -> Dictionary:
 static func parse_meta(raw: String) -> Dictionary:
 	if raw.strip_edges().is_empty():
 		return default_meta()
-	var parsed = JSON.parse_string(raw)
-	return sanitize_meta(parsed)
+	var json := JSON.new()
+	if json.parse(raw) != OK:
+		return default_meta()
+	return sanitize_meta(json.data)
 
 static func serialize_meta(state: Dictionary) -> String:
 	var clean := sanitize_meta(state)
