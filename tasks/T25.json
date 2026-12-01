@@ -1,0 +1,2 @@
+{"id":"T25","title":"Fix stale copy instruction after closing the link fallback","agent":"codex","role":"engineer","session":"resume","milestone":"M5",
+"allowed":["game/**","reports/T25-copy-text.md"],"deliverables":["reports/T25-copy-text.md"],"gates":["result-json","ci"]}

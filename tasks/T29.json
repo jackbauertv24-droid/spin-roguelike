@@ -1,0 +1,3 @@
+{"id":"T29","title":"M5 QA against the acceptance list","agent":"agy","role":"qa","session":"fresh","milestone":"M5","deps":["T27","T28"],
+"allowed":["tools/playtest.mjs","reports/T29-m5-qa.md","docs/roles/qa.md"],"deliverables":["reports/T29-m5-qa.md"],"gates":["result-json"],
+"qa":{"report":"reports/T29-m5-qa.md","fixGates":["result-json","ci"]}}

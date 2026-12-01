@@ -1,0 +1,2 @@
+{"id":"T28","title":"M5 code: game feel, cores, onboarding, performance","agent":"codex","role":"engineer","session":"fresh","milestone":"M5","deps":["T26","T25"],
+"allowed":["game/**","docs/roles/engineer.md","reports/T28-m5-code.md"],"deliverables":["reports/T28-m5-code.md"],"gates":["result-json","ci"]}

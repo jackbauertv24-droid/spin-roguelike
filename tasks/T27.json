@@ -1,0 +1,3 @@
+{"id":"T27","title":"M5 art: cores and hint icons","agent":"codex","role":"artist","session":"fresh","milestone":"M5","deps":["T26"],
+"allowed":["game/assets/**","docs/art/**","docs/roles/artist.md","reports/T27-m5-art.md"],"deliverables":["reports/T27-m5-art.md"],"gates":["png-assets","result-json","ci"],
+"png":{"dir":"game/assets","opaque":["world/bg_pedestal.png"],"budgetBytes":6000000}}
