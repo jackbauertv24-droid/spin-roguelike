@@ -52,6 +52,20 @@ All runs go through `tools/dispatch.sh <agent> <workdir> <outdir> "<prompt>"`. I
 - After each run, audit for files changed outside the workdir since the run started (`find -newermt`, excluding agent state folders).
 - A separate non-root user or container is the real isolation; consider it when the host allows.
 
+## 6a. Metrics per task
+
+Generated with `node tools/metrics.mjs <runs-dir>` from each run's `run.meta` and agent log, plus manual columns.
+"Coordinator" = Claude's effort to brief, review and merge (rough: S < 5 min, M 5–15 min, L > 15 min).
+
+| Task | Agent | Wall (min) | Tokens | Retries | Deliverable OK | Coordinator | Notes |
+|---|---|---|---|---|---|---|---|
+| T02 design doc | agy | 12.9 | 118,805 (+439,794 cached) | 0 | yes | M | 2,400-word spec, 14-asset list |
+| T02-X cross-check | OpenCode | 4.1 + 3.9 + 3.8 | 175,297+ | 2 | **no** | M | reasoning hit output length every time |
+| T03 sprite test | Codex | 3.9 | 33,702 | 0 | yes | S | real alpha |
+| T04 M1 art | Codex | 11.9 | 156,807 | 0 | yes | S | 14 sprites, 1.0 MB |
+| T05 M1 code | Codex | 8.3 | 69,764 | — | review pending | — | |
+| T07 play test | agy | running | | | | | |
+
 ## 6. Lessons learned (newest last)
 
 | Date | Lesson | Change made |
