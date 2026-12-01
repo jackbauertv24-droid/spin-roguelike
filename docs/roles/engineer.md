@@ -30,3 +30,9 @@ Import once with `godot --headless --path game --editor --import --quit`, then r
 - `run_seed.gd` resolves the UTC date seed and validates one unsigned 32-bit `seed` query value. `main.gd` snapshots the run day and seed on every start and retry. The simulation uses separate RNGs for spawn positions and the starter/draft sequence.
 - `result_card.gd` snapshots the mounted sprite tree into its own viewport. Wait for `frame_post_draw` before reading pixels. Prepare the PNG on end-screen entry so Share and Save can run directly during a player gesture. The run serial keeps late results from an earlier attempt out of a newer end screen.
 - The Web preset includes `scripts/result_share.js` in the pack. It calls Web Share for PNG files and reports unsupported or denied shares so the player can save instead. Copy pins the run seed in the current URL and uses a selectable prompt if clipboard writes fail.
+
+## T22 web input and QA
+
+- Register the share helper on `window` and fetch it with `JavaScriptBridge.get_interface()`. The eval return path does not wrap plain JavaScript objects. While the web result screen is active, dispatch input without accumulation so Clipboard and Web Share are called from the release event. Restore the previous input mode on restart or teardown.
+- Clipboard fallback presents a browser dialog with a selected, read-only challenge URL. Browser callbacks carry the run serial so a delayed result cannot update the next run.
+- `RunSeed.parse_qa()` handles the explicit QA flags independently of seed selection. `PhysicsSim.apply_qa()` uses the regular bowl and boss setup paths. God mode preserves contact and parry processing while suppressing RPM loss. QA runs are marked and have sharing disabled.
