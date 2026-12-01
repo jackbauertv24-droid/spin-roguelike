@@ -8,36 +8,22 @@
   "milestone": "M7",
   "prepare": "exp=$(git -C \"$PIPE_HOME/repo\" rev-parse --short=7 HEAD); for i in $(seq 1 60); do s=$(curl -sf https://jackbauertv24-droid.github.io/spin-roguelike/playtest/playtest.json | grep -o '\"buildStamp\": *\"[^\"]*\"' | grep -o '[0-9a-f]\\{7\\}\"$' | tr -d '\"'); [ \"$s\" = \"$exp\" ] && break; sleep 30; done; curl -sf -o shot1.png https://jackbauertv24-droid.github.io/spin-roguelike/playtest/01-start.png && curl -sf -o shot2.png https://jackbauertv24-droid.github.io/spin-roguelike/playtest/02-after-launch.png && curl -sf -o shot3.png https://jackbauertv24-droid.github.io/spin-roguelike/playtest/03-after-parry.png",
   "rubric": {
-    "launch into enemies": [
-      "enem",
-      "pot",
-      "saw",
-      "target",
-      "monster",
-      "foe"
-    ],
-    "how to move (drag/launch)": [
-      "launch",
-      "fling",
-      "drag",
-      "pull",
-      "slingshot",
-      "flick"
-    ],
-    "RPM / spin is life": [
-      "rpm",
-      "spin",
-      "health",
-      "life"
-    ],
-    "survive / stay alive": [
-      "surviv",
-      "timer",
-      "topple",
-      "drain",
-      "stay alive",
-      "keep"
-    ]
+    "objective": {
+      "field": "q1_objective",
+      "equals": "A"
+    },
+    "knows which piece is theirs": {
+      "field": "q2_you_choice",
+      "equals": "A"
+    },
+    "number = life": {
+      "field": "q3_number",
+      "equals": "A"
+    },
+    "aim at enemies": {
+      "field": "q4_where_to_aim",
+      "equals": "A"
+    }
   },
   "inputsNote": "3 CI play-test screenshots of the first seconds",
   "deps": [

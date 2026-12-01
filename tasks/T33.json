@@ -6,7 +6,7 @@
   "session": "fresh",
   "milestone": "M7",
   "deps": [
-    "T32"
+    "T35"
   ],
   "allowed": [
     "game/**",

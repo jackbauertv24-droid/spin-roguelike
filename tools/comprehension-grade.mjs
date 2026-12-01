@@ -5,7 +5,9 @@
 import fs from 'fs';
 const ans = JSON.parse(fs.readFileSync(process.argv[2], 'utf8')), spec = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
 const text = Object.values(ans).join(' ').toLowerCase();
-const res = Object.entries(spec.rubric).map(([c, kws]) => ({ c, ok: kws.some(k => new RegExp(`\\b${k}`, 'i').test(text)) }));
+// Rubric entries are either keyword lists (any must appear) or {field, equals} for multiple-choice answers.
+const res = Object.entries(spec.rubric).map(([c, r]) => ({ c, ok: Array.isArray(r) ? r.some(k => new RegExp(`\\b${k}`, 'i').test(text))
+  : String(ans[r.field] ?? '').trim().toUpperCase().startsWith(String(r.equals).toUpperCase()) }));
 const pass = res.every(r => r.ok);
 console.log(`${spec.id} ${pass ? 'PASS' : 'FAIL'} comprehension — ` + res.map(r => `${r.ok ? '✓' : '✗'} ${r.c}`).join(' · ') + ` · confidence ${ans.confidence ?? '?'}`);
 process.exit(pass ? 0 : 1);

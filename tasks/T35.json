@@ -1,0 +1,28 @@
+{
+  "id": "T35",
+  "title": "M7 design amendment: owner's first-play feedback",
+  "agent": "agy",
+  "role": "designer",
+  "session": "fresh",
+  "milestone": "M7",
+  "allowed": [
+    "docs/design-m7.md",
+    "docs/roles/designer.md",
+    "reports/T35-m7-amend.md"
+  ],
+  "deliverables": [
+    "docs/design-m7.md",
+    "reports/T35-m7-amend.md"
+  ],
+  "gates": [
+    "doc-sections",
+    "result-json"
+  ],
+  "docSections": {
+    "docs/design-m7.md": [
+      "Owner feedback",
+      "First 10 seconds",
+      "Acceptance"
+    ]
+  }
+}
