@@ -9,16 +9,25 @@ var radius: float
 var hp: float
 var age := 0.0
 var slow := 0.0
+var slow_speed := 1.0
+var hooked := 0.0
+var corrosion := 0.0
+var corrosion_dps := 0.0
+var vulnerability := 0.0
+var burn := 0.0
+var burn_dps := 0.0
+var status_damage := 0.0
+var status_popup_cd := 0.0
 var body_cd := 0.0
 var blade_cd: Array[float] = []
 var saw_clock := T.SAW_PERIOD
 var angle := 0.0
 
-func _init(type: int, point: Vector2) -> void:
+func _init(type: int, point: Vector2, wave := 0) -> void:
 	kind = type
 	position = point
 	radius = T.ENEMY_RADIUS[kind]
-	hp = T.ENEMY_HP[kind]
+	hp = T.ENEMY_HP[wave][kind]
 	blade_cd.resize(T.SOCKETS.size())
 	blade_cd.fill(0.0)
 
@@ -36,7 +45,7 @@ func move_toward_player(target: Vector2, dt: float) -> void:
 		blade_cd[slot] = maxf(0.0, blade_cd[slot] - dt)
 	var speed: float = T.ENEMY_SPEED[kind]
 	if slow > 0.0:
-		speed *= T.TESLA_SPEED_MULT
+		speed *= slow_speed
 	var heading := position.direction_to(target)
 	if velocity.length_squared() > speed * speed:
 		velocity *= exp(-T.ENEMY_EXCESS_DRAG * dt)
@@ -50,8 +59,10 @@ func move_toward_player(target: Vector2, dt: float) -> void:
 	position += velocity * dt
 	angle = fposmod(angle + (T.SPIN_MAX if kind == T.Enemy.SAW else T.SPIN_MIN) * dt, TAU)
 
-func apply_slow() -> void:
+func apply_slow(duration := T.TESLA_SLOW_TIME, multiplier := T.TESLA_SPEED_MULT, replace := false) -> void:
 	var speed: float = T.ENEMY_SPEED[kind]
 	if slow == 0.0 and velocity.length_squared() <= speed * speed:
-		velocity *= T.TESLA_SPEED_MULT
-	slow = T.TESLA_SLOW_TIME
+		velocity *= multiplier
+	if slow == 0.0 or multiplier <= slow_speed or replace:
+		slow_speed = multiplier
+		slow = duration
