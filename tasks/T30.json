@@ -1,0 +1,24 @@
+{
+  "id": "T30",
+  "title": "Android: debug APK built in GitHub Actions",
+  "agent": "codex",
+  "role": "engineer",
+  "session": "resume",
+  "milestone": "M6",
+  "allowed": [
+    "game/export_presets.cfg",
+    "game/project.godot",
+    ".github/workflows/android.yml",
+    "reports/T30-android.md",
+    "docs/roles/engineer.md",
+    "README.md"
+  ],
+  "deliverables": [
+    ".github/workflows/android.yml",
+    "reports/T30-android.md"
+  ],
+  "gates": [
+    "result-json",
+    "ci"
+  ]
+}

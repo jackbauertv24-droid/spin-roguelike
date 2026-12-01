@@ -149,8 +149,11 @@ async function ciGate(spec, wt, branch) {
   const sha = sh('git rev-parse HEAD', wt); sh(`git push -q -f origin ${branch}`, wt);
   const deadline = Date.now() + 40 * 60000; let run = null;
   while (Date.now() < deadline) {
-    try { run = JSON.parse(sh(`gh run list --commit ${sha} --json databaseId,status,conclusion -L 1`))[0]; } catch { run = null; }
-    if (run?.status === 'completed') break; await sleep(Math.max(POLL, 20000));
+    let runs = []; try { runs = JSON.parse(sh(`gh run list --commit ${sha} --json databaseId,status,conclusion,workflowName -L 20`)); } catch {}
+    // Wait until every workflow run for this commit has completed; the gate fails if any of them failed.
+    if (runs.length && runs.every(r => r.status === 'completed')) { const bad = runs.find(r => r.conclusion !== 'success' && r.conclusion !== 'skipped');
+      run = bad ? { ...bad, status: 'completed' } : { status: 'completed', conclusion: 'success', databaseId: runs.map(r => `${r.workflowName}:${r.databaseId}`).join(',') }; break; }
+    await sleep(Math.max(POLL, 20000));
   }
   if (run?.status !== 'completed') return { pass: false, digest: `${spec.id} CI timeout for ${sha.slice(0, 7)}` };
   if (run.conclusion === 'success') return { pass: true, digest: `CI ✓ ${sha.slice(0, 7)} run ${run.databaseId}` };
