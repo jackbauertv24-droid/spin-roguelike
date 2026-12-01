@@ -176,7 +176,7 @@ const DRAFT_ICON_SIZE := Vector2(132, 132)
 const DRAFT_NAME := Rect2(0, 177, 208, 35)
 const DRAFT_STAT := Rect2(0, 218, 208, 35)
 const END_TITLE := Rect2(28, 345, 664, 98)
-const END_STATS := Rect2(130, 466, 460, 176)
+const END_STATS := Rect2(130, 448, 460, 176)
 
 const DRAFT_TICKS := [900, 1800, 2700, 3600, 4500]
 const CARD_COUNT := 3

@@ -24,6 +24,7 @@ func run() -> void:
 	test_new_weapons()
 	test_alloy_effects()
 	test_scene_flow()
+	test_draft_badges()
 	test_balance()
 	test_idle_after_drafts()
 	print("M2 tests: %d checks, %d failures" % [checks, failures])
@@ -252,6 +253,8 @@ func test_scene_flow() -> void:
 	game._physics_process(DT)
 	game.refresh(0.0)
 	expect(game.hud.draft.visible, "wave boundary opens draft")
+	expect(not game.hud.wave_label.visible and not game.hud.timer_label.visible and not game.hud.score_label.visible,
+		"draft hides the top HUD behind its title")
 	var selected := T.BLUEPRINT_CENTER + Sim.local_direction(5) * T.BLUEPRINT_RADIUS
 	touch(selected, true)
 	touch(selected, false)
@@ -265,11 +268,23 @@ func test_scene_flow() -> void:
 	touch(Vector2(360, 600), false)
 	expect(game.sim.wave == 1 and (game.sim.socket_tier[owned] == 2 if owned >= 0 else game.sim.weapons[5] == choice),
 		"weapon card tap fuses or equips in the chosen socket")
+	game.refresh(0.0)
+	expect(game.hud.wave_label.visible and game.hud.timer_label.visible and game.hud.score_label.visible,
+		"top HUD returns after the draft pick")
 	game.sim.change_rpm(-T.MAX_RPM)
 	for index in 22:
 		game._physics_process(DT)
 	game.refresh(0.0)
 	expect(game.hud.end_screen.visible and game.hud.end_title.text == "TOPPLED!", "defeat animates into end screen")
+	var stats: Rect2 = game.hud.end_stats.get_global_rect()
+	var title: Rect2 = game.hud.end_title.get_global_rect()
+	var clear := title.end.y < stats.position.y
+	var sockets := 0
+	for child in game.hud.end_icons.get_children():
+		if child is Button:
+			sockets += 1
+			clear = clear and child.get_global_rect().position.y >= stats.end.y + 10.0
+	expect(sockets == T.SOCKETS.size() and clear, "end stats fit between the title and all six sockets")
 	touch(T.RESTART_CENTER, true)
 	touch(T.RESTART_CENTER, false)
 	expect(game.sim.phase == T.Phase.END, "guard blocks immediate restart")
@@ -285,6 +300,31 @@ func test_scene_flow() -> void:
 	mouse_button(MOUSE_BUTTON_LEFT, true)
 	mouse_button(MOUSE_BUTTON_LEFT, false)
 	expect(game.sim.parry_active == T.PARRY_WINDOW, "left mouse click becomes a tap")
+	game.free()
+
+func test_draft_badges() -> void:
+	var game := Main.instantiate()
+	root.add_child(game)
+	for pair in T.ALLOYS:
+		var sim := fresh()
+		sim.add_weapon(pair[0])
+		sim.open_draft()
+		var unrelated := (int(pair[0]) + 1) % T.Weapon.size()
+		if unrelated == pair[1]:
+			unrelated = (unrelated + 1) % T.Weapon.size()
+		sim.draft_hand.assign([pair[0], pair[1], unrelated])
+		game.hud.update_draft(sim, game.art)
+		expect(game.hud.cards[0].badge.text.begins_with("FUSE"), "duplicate offer shows a fusion badge")
+		expect(game.hud.cards[1].badge.text.begins_with("ALLOY"), "adjacent partner offer shows an Alloy badge")
+		expect(not game.hud.cards[2].badge.visible, "unrelated offer hides the badge")
+		for index in [0, 1]:
+			var badge: Label = game.hud.cards[index].badge
+			var font := badge.get_theme_font("font")
+			var supported := true
+			for character in badge.text:
+				supported = supported and font.has_char(character.unicode_at(0))
+			expect(supported, "badge text uses glyphs present in the default font")
+			expect(badge.get_minimum_size().x <= T.CARD_BADGE.size.x, "badge text fits its card")
 	game.free()
 
 func touch(point: Vector2, down: bool) -> void:

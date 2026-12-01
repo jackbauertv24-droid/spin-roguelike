@@ -119,6 +119,9 @@ func sync(sim: Sim, dt: float, guard: float, art: Art) -> void:
 			or last_socket != sim.target_socket or last_reforge != sim.draft_rerolled):
 		update_draft(sim, art)
 	draft.visible = sim.phase == T.Phase.DRAFT
+	wave_label.visible = not draft.visible
+	timer_label.visible = not draft.visible
+	score_label.visible = not draft.visible
 	if sim.phase == T.Phase.END and not end_screen.visible:
 		end_screen.show()
 		end_title.text = "BOWL CLEARED!" if sim.won else "TOPPLED!"
@@ -245,9 +248,8 @@ func update_draft(sim: Sim, art: Art) -> void:
 		elif imbalance > T.IMBALANCE_BASE:
 			card.mass.text += "  ·  WHIP"
 		card.partner.text = "Alloy: + " + T.WEAPON_NAMES[Sim.partner(kind)]
-		card.badge.text = ("★ FUSE → TIER II" if owned else
-			("⚡ " + T.ALLOY_NAMES[alloy].to_upper() if alloy >= 0 else ""))
-
+		card.badge.text = ("FUSE TO TIER II" if owned else
+			("ALLOY: " + T.ALLOY_NAMES[alloy].to_upper() if alloy >= 0 else ""))
 		card.badge.visible = not card.badge.text.is_empty()
 
 static func socket_center(center: Vector2, slot: int) -> Vector2:
