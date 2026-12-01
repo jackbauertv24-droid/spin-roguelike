@@ -1,0 +1,11 @@
+# private / local only
+*.private
+*.private.*
+agents.env.private
+scratch/
+runs/
+research/
+# Godot
+game/.godot/
+build/
+*.tmp

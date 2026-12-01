@@ -1,0 +1,82 @@
+# Multi-agent workflow playbook
+
+Living document. **Main objective of this project: find the best workflow for making several AI subscriptions work on one goal.** The game is the test case. Update this file after every task with what was learned, and reuse it for future projects.
+
+Public-safe: it contains no secrets and no host, network or setup details. Those live in a private notes file outside the repo.
+
+Last updated: 2026-11-30 (Stage 0, research rounds 1–2 complete).
+
+---
+
+## 1. The team
+
+| Agent | CLI | Strengths (observed) | Weaknesses (observed) | Current role |
+|---|---|---|---|---|
+| **Claude** (Opus 5.5) | Claude Code | Coordination, shell, git/gh, CI, web search, reads images | Cannot generate images; context fills if every report is pasted in | Coordinator, integrator, reviewer |
+| **agy** (Gemini 4) | `agy` 1.5.18 (Antigravity) | Image generation (tested), web search, vision, thorough, self-checks, can run Godot and a headless browser | Slow (~10 min for research); wanders (searched the whole filesystem, wrote a test image to its private folder) | Artist, designer |
+| **Codex** (GPT-6) | `codex` 0.172 | Very fast (~1 min research), cites sources, follows file rules exactly | Its OS sandbox may be unavailable on some hosts (it then runs unsandboxed); image generation claimed, not yet tested | Engineer |
+| **OpenCode** | `opencode` 1.18.30 (any configured provider; free OpenCode models also available) | Careful, detailed specs, follows rules | No image generation; weak web (page fetch only, hits CAPTCHAs); no browser | Docs/specs, second reviewer (tentative) |
+
+## 2. How to call each agent (non-interactive)
+
+All runs go through `tools/dispatch.sh <agent> <workdir> <outdir> "<prompt>"`. It changes into the workdir, runs the agent, and writes `run.meta` (start, exit code, end) plus logs into `<outdir>`.
+
+| Agent | Command | Notes |
+|---|---|---|
+| Codex | `codex exec --skip-git-repo-check -C <wd> -s workspace-write -c tools.web_search=true -o <out>/last-message.txt "<prompt>"` | If the sandbox cannot start, every command fails. Then use `--dangerously-bypass-approvals-and-sandbox` with the limits in §5, only with the owner's approval. Resume: `codex exec resume <id>`. |
+| agy | `agy -p "<prompt>" --add-dir <wd> --mode accept-edits --output-format json` | The JSON result has `conversation_id`; resume with `--conversation <id>`. Built-in safety monitors check each tool call. Also supports `--model`, `--effort`, `--json-schema`. |
+| OpenCode | `opencode run --dir <wd> -m <provider/model> --auto --format json "<prompt>"` | `--auto` approves its own permission prompts. Resume: `-s <session-id>`. |
+
+## 3. Process rules (decided by the owner)
+
+1. **Roles, not a council.** Each task has one owner by role. Parallelism means different tasks at once, not the same task several times. *Exception:* open-ended idea research, when the owner explicitly asks for every agent's view (done in rounds 1–2).
+2. **Confirm before dispatch** while the workflow is being worked out: show the owner the agent, its role, the exact brief, the files it may touch and the expected output, then wait for a yes.
+3. **Incremental milestones**, each checkpointed to GitHub with a playable build.
+4. **No heavy local installs on the coordinator machine.** Official builds run in GitHub Actions.
+5. **No code-drawn world art.** All world art is AI-generated.
+6. **Public repo hygiene.** No keys or secrets, and no host, network or setup details (paths, hostnames, IPs, machine layout, accounts, installed tools). Those live in a private notes file outside the repo. Scrub agent-written reports and scan every diff before pushing.
+
+## 4. File and work management
+
+- **The git repo is the single source of truth.** Anything that matters ends up there; nothing important lives only in an agent's private folders.
+- **One git worktree per task**, owned by one agent, on its own branch: `wt/T<nn>-<agent>-<slug>/`.
+- **Coordination records** (brief, logs, session ID, report) live outside git in `runs/T<nn>/`.
+- **Committed:** code, final assets, `docs/design.md`, `docs/assets.md`, and a `report.md` per task (scrubbed per rule 3.6). **Not committed:** scratch files and raw generations (kept in a gitignored `scratch/`).
+- **Handoffs go through files in the repo**, never through an agent's memory.
+- **Claude merges** to `main`, pushes, and CI deploys Pages. Agents never push.
+- **Progress:** a `TASKS.md` in the repo listing task, owner, status and report link.
+
+## 5. Safety limits for unsandboxed agents
+
+- Work only inside the assigned workdir or worktree; no installs, no system-wide commands, no git push.
+- After each run, audit for files changed outside the workdir since the run started (`find -newermt`, excluding agent state folders).
+- A separate non-root user or container is the real isolation; consider it when the host allows.
+
+## 6. Lessons learned (newest last)
+
+| Date | Lesson | Change made |
+|---|---|---|
+| 11-30 | Codex's OS sandbox could not start on the coordinator machine. It failed on its first command and reported cleanly without changing anything. | Run Codex with no sandbox plus the §5 limits. |
+| 11-30 | The same brief sent to every agent was wasted duplicate work for anything except idea gathering. | Rule 3.1. |
+| 11-30 | The owner wants to approve each dispatch while the workflow is new. | Rule 3.2. |
+| 11-30 | **Launching several agents in one shell line with `&&` and `&` went wrong twice:** later agents started in the wrong directory without their prompt variables, so they never ran. | Always launch through `tools/dispatch.sh`, one call per agent. Check `run.meta` after launch. |
+| 11-30 | Detached agent runs aren't tracked by the coordinator's harness. | Start a separate waiter command that polls `run.meta` and notifies on completion. |
+| 11-30 | Capability self-reports differ in reliability: agy **tested** image generation, Codex only **claimed** it, OpenCode honestly said no. | Verify claimed capabilities with a small test before assigning a role. |
+| 11-30 | agy's image output is a 1024² JPEG with no transparency; sprites need a background-removal step. | The art pipeline must include cut-out, or use Codex if its transparent-PNG claim holds. |
+| 11-30 | Speed on the same research brief: Codex ~1 min, OpenCode ~6 min, agy ~10 min. | Put slow, thorough agents on tasks off the critical path. |
+| 11-30 | A brief that doesn't state the real goal produces the wrong answers: round 1 optimised for "easy to build", the owner wanted "viral". | Every brief states the primary goal first. |
+| 11-30 | Each agent keeps state in its own home-dir folders; deliverables can get lost there (agy's test image). | Briefs name an explicit output folder; only work there counts. |
+| 11-30 | Agent-written reports include absolute paths and tool locations from the host. | Scrub before committing (rule 3.6); keep raw research outside the public repo. |
+
+| 11-30 | Round 2 timings on the same brief: Codex 3 min, agy 8½ min, OpenCode 19½ min, Claude ~5 min. | Codex for fast iteration; OpenCode only off the critical path. |
+| 11-30 | **Codex image generation confirmed** (built-in ImageGen): a strong 941×1672 portrait mock-up, opaque. agy's is also strong (JPEG, opaque). OpenCode can't generate images; it delivered a hand-made SVG wireframe and labelled it honestly. | Two possible artists. Transparency still untested for both. |
+| 11-30 | Self-scoring is unreliable: agy scored its own pick 40/40. Codex wrote testable criteria (e.g. "4 of 5 viewers explain it from a 3-second muted clip") and scored itself 14/16. | Don't let the author score its own concept; have a different agent or the owner score against the checklist. |
+| 11-30 | Codex included its image prompt in the report, which makes the art reproducible. | Require every image deliverable to include its prompt and tool. |
+
+## 7. Open questions
+
+- Codex image generation works (round 2). Still open: can either artist produce transparent, style-consistent sprite sets?
+- Best artist pipeline: agy plus cut-out, or Codex transparent PNG?
+- Can OpenCode be a useful reviewer, and are the free OpenCode models good enough for cheap tasks?
+- How well do handoffs via repo files work in practice (art → code)?
+- Is the coordinator's context a bottleneck over a long project? (Mitigation: agents write full reports to files; the coordinator reads summaries.)

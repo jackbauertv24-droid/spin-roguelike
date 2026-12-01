@@ -1,0 +1,77 @@
+name: web
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: 4.7.2
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Public-content check
+        run: tools/check-public.sh
+
+      - name: Cache Godot and export templates
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_VERSION }}
+
+      - name: Download Godot
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          base=https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable
+          mkdir -p ~/godot ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          curl -fsSL -o $RUNNER_TEMP/godot.zip "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q $RUNNER_TEMP/godot.zip -d ~/godot
+          mv ~/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64 ~/godot/godot
+          curl -fsSL -o $RUNNER_TEMP/tpl.tpz "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          unzip -q $RUNNER_TEMP/tpl.tpz -d $RUNNER_TEMP/tpl
+          cp $RUNNER_TEMP/tpl/templates/web_* ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
+          cp $RUNNER_TEMP/tpl/templates/version.txt ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
+
+      - name: Stamp build
+        run: echo "$(date -u +%Y%m%d-%H%M)-${GITHUB_SHA::7}" > game/version.txt && cat game/version.txt
+
+      - name: Import and export (web)
+        run: |
+          set -e
+          mkdir -p build/web
+          cd game
+          ~/godot/godot --headless --import || true
+          ~/godot/godot --headless --export-release "Web" ../build/web/index.html
+          ls -la ../build/web
+          test -s ../build/web/index.html
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
