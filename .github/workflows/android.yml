@@ -1,0 +1,125 @@
+name: android
+
+on:
+  push:
+    branches: [main, 't-*']
+    paths-ignore: ['docs/**', 'reports/**', 'tasks/**', '*.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: 4.7.2
+  ANDROID_BUILD_TOOLS: '36.0.0'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-36 build-tools;36.0.0
+
+      - name: Cache Godot and Android export templates
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-android-${{ env.GODOT_VERSION }}
+
+      - name: Download Godot and Android export template
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          base="$GITHUB_SERVER_URL/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
+          template_dir="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$HOME/godot" "$template_dir"
+          curl -fsSL -o "$RUNNER_TEMP/godot.zip" "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$HOME/godot"
+          mv "$HOME/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64" "$HOME/godot/godot"
+          curl -fsSL -o "$RUNNER_TEMP/templates.tpz" "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          unzip -j "$RUNNER_TEMP/templates.tpz" templates/android_debug.apk templates/version.txt -d "$template_dir"
+
+      - name: Configure Godot for Android debug signing
+        run: |
+          keystore="$RUNNER_TEMP/android-debug.keystore"
+          keytool -genkeypair -keystore "$keystore" -storetype JKS \
+            -storepass android -keypass android -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug'
+
+          settings_dir="$HOME/.config/godot"
+          mkdir -p "$settings_dir"
+          cat > "$settings_dir/editor_settings-${GODOT_VERSION%.*}.tres" <<SETTINGS
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/debug_keystore = "$keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          SETTINGS
+
+      - name: Import and export Android APK
+        run: |
+          mkdir -p build/android
+          echo "$(date -u +%Y%m%d-%H%M)-${GITHUB_SHA::7}" > game/version.txt
+          cd game
+          "$HOME/godot/godot" --headless --import
+          "$HOME/godot/godot" --headless --export-debug Android ../build/android/spin-roguelike-debug.apk
+
+      - name: Verify APK
+        run: |
+          apk=build/android/spin-roguelike-debug.apk
+          test -s "$apk"
+          size=$(stat -c '%s' "$apk")
+          echo "Android debug APK size is $size bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$size" -ge 1048576
+          "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS/apksigner" verify "$apk"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/apk-files.txt"
+          for abi in arm64-v8a armeabi-v7a; do
+            grep -Fx "lib/$abi/libgodot_android.so" "$RUNNER_TEMP/apk-files.txt"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-debug-apk
+          path: build/android/spin-roguelike-debug.apk
+          if-no-files-found: error
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-debug-apk
+
+      - name: Publish rolling Android release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view android-latest > /dev/null 2>&1; then
+            gh release upload android-latest spin-roguelike-debug.apk --clobber
+          else
+            gh release create android-latest spin-roguelike-debug.apk \
+              --target "$GITHUB_SHA" --title 'Android debug build' --prerelease \
+              --notes 'Rolling debug APK from the main branch. The signing key changes between builds.'
+          fi
