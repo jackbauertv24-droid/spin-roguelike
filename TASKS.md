@@ -17,3 +17,17 @@
 ## Milestones
 - **M1 hook playable:** one bowl, pull-launch with kill refund, tap parry, RPM life/damage loop, 3 rim weapons, 2 enemies, a 90-second run.
 - M2 build factory · M3 arenas and bosses · M4 viral features (daily seed, share link, result card) · M5 web polish.
+| T10 | Play test: reliable end-screen detection and honest claims | agy (qa) | done | [T10](reports/) |
+| T11 | M2 design: build factory | agy (designer) | done | [T11](reports/) |
+| T12 | M2 art: new weapons and synergy effects | codex (artist) | done | [T12](reports/) |
+| T13 | M2 code: build factory | codex (engineer) | done | [T13](reports/) |
+| T14 | M2 QA: play test the build factory | agy (qa) | done | [T14](reports/) |
+| T15 | M3 design: arenas and bosses | agy (designer) | done | [T15](reports/) |
+| T16 | M3 art: bowls, hazards, bosses | codex (artist) | done | [T16](reports/) |
+| T17 | M3 code: arenas and bosses | codex (engineer) | done | [T17](reports/) |
+| T18 | M3 QA: bowls and bosses | codex (qa) | done | [T18](reports/) |
+| T19 | M4 viral features: daily seed, share link, result card | codex (engineer) | done | [T19](reports/) |
+| T20 | M4 QA: viral features on the live build | codex (qa) | done | [T20](reports/) |
+| T21 | M2 bug fixes from QA | codex (engineer) | done | [T21](reports/) |
+| T22 | Fix share/copy actions; QA jump-to-boss URL hooks | codex (engineer) | done | [T22](reports/) |
+| T23 | QA: bosses and share actions on the live build | codex (qa) | done | [T23](reports/) |

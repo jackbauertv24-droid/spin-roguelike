@@ -156,6 +156,13 @@ assigning work. First observations (12-01):
 
 | 12-01 | **Hybrid sessions, first data point:** the resumed engineer session did the tuning round in 3.3 min (fresh T05: 8.3 min) but used ~1.5× the tokens, because each turn re-sends its accumulated context. | Resume for follow-ups on the same code (speed wins); start fresh at milestone boundaries (context cost). |
 
+| 12-01 | **The pipeline ran M2–M4 unattended** (T10–T23): ~2 h 20 min wall-clock; one retry recovered a timeout; the coordinator read only digest lines and QA FAIL rows. | Pipeline is the default way of working. |
+| 12-01 | **Quotas are the real limit.** agy hit "individual quota reached" at 04:16 (reset +2.5 h), Codex hit its usage limit at 05:03 (reset 07:28). Both ran out inside ~3 h of heavy parallel use. | Track quota % per agent (usage timeline); spread roles across subscriptions; quota errors trigger fallback agents, not retries. |
+| 12-01 | **Resumed sessions grow until they drain quota:** agy's QA session, resumed across T07/T10/T14, reached ~19M cached tokens; per-turn cost grows with it. | Resume only within a milestone and cap session size; start fresh at milestone boundaries (enforce in the runner). |
+| 12-01 | **A gate that checks a report exists doesn't check what it says:** QA FAIL verdicts merged as PASS. | QA FAIL / NOT OBSERVED rows must generate fix or coverage tasks (done by hand for T22/T23; automate next). |
+| 12-01 | **Stale runner processes:** a relaunch left an old pipeline process waiting on the same task, which would have run it twice. | Per-task lock files; only one runner per task (to implement). |
+| 12-01 | **Bots can't reach late content:** QA bots died before the bosses, so boss checks were "not observed". | Build QA hooks into the game (`?qa_bowl=&qa_phase=boss&qa_god=1`) so automated QA can reach any content directly. |
+
 ## 7. Open questions
 
 - Codex sprites are transparent and on-style (T03). Still open: does the style hold across a full set of ~15 images?
