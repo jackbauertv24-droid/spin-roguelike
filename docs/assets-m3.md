@@ -1,0 +1,53 @@
+# DEADSPIN — M3 Asset List & Visual Style Guide ("Arenas & Bosses")
+
+**Rule:** Every arena bowl, floor hazard, boss, minion, saw ring, and tether beam inside the arena world **must** be an AI-generated raster image loaded as a Godot `Sprite2D`. **Zero** code-drawn world shapes, lines, circles, polygons, or gradients are allowed in the arena. (UI chrome—HUD bars, Boss HP bar, radial RPM gauge, Draft Blueprint Ring guides, card frames, buttons, and labels—may be code-drawn via Godot `Control` / `StyleBox` nodes.)
+
+---
+
+## 1. Style
+
+M3 inherits the exact visual language, camera rules, and master palette of `docs/assets.md` (M1) and `docs/assets-m2.md` (M2) so all `2` new arena bowls, `4` floor hazards, and `6` boss/minion/effect sprites match the `29` existing M1+M2 textures seamlessly:
+
+- **Camera Angle:** **Strict `90°` orthographic top-down (`bird's-eye overhead`)**. Bowls frame circular `360°` wall bounces, and bosses, saw rings, drains, and skull-tops rotate continuously in code; reject any `3/4` perspective tilt or side-wall foreshortening.
+- **Line Weight & Cel Shading:** Bold black India-ink outer contour (`3–5 px` after downscaling) for instant silhouette recognition on a `360–430 px` CSS-width phone screen, paired with clean 2-to-3-tone cel-shaded metallic/stone bevels and crisp specular edge highlights. Keep dark arena bowl floors low-contrast (`15–22%` value range) so bright tops, weapons, chevrons, and hazards pop cleanly over them.
+- **Zenithal Lighting & Zero Cast Shadows:** Overhead key light with self-lit emissive accents only; **zero directional drop shadows** outside any transparent sprite's silhouette.
+- **Palette Extensions for M3 Bowls, Hazards & Bosses (paired with M1 Master Palette `#E8B243` Brass, `#1E1D28` Basalt, `#B8252E` Crimson, `#2CE8F5` Cyan, `#FF5722` Magma):**
+  - **Foundry Crucible Iron & Slag:** `#231A18` / `#382622` floor base with `#C97A34` forged bronze rim (`world/arena_bowl_foundry.png` & *Furnace Goliath*)
+  - **Astral Starstone & Nebula Violet:** `#171A2B` / `#252A44` floor base with `#FF62D8` / `#B85CFF` induction & tether accents (`world/arena_bowl_sanctum.png`, `hazard_magnetic_drain.png`, `vfx_boss_tether.png`)
+  - **Demon Tar & Iridescent Slick:** `#121018` glossy pitch base with `#34B8A8` / `#9B5DE5` oil-sheen rim highlights (`hazard_oil_slick.png`)
+
+### Reusable Base Prompt Prefix (Unchanged from M1)
+
+Prepend this exact **Base Prompt Prefix** verbatim to every M3 prompt, followed by the asset-specific suffix in Section 2 and `Isolated single object centered on a completely transparent background.`:
+
+> **Base Prompt Prefix:**  
+> `Strict 90-degree orthographic top-down overhead 2D game sprite, hand-inked dark-fantasy arcade comic art style, bold crisp black India-ink outer outline, clean cel-shaded metallic bevels and painterly highlights, zenithal overhead lighting, no directional cast drop shadow, high-contrast silhouette readable at small mobile scale, palette of burnished brass (#E8B243), dark basalt slate (#1E1D28), demon crimson (#B8252E), and glowing arcane cyan (#2CE8F5).`
+
+### Geometry, Centering & PNG Gate Contract
+
+1. **Bowl Geometry Contract (`704×704`):** Both new arena bowls (`arena_bowl_foundry.png`, `arena_bowl_sanctum.png`) must match `world/arena_bowl.png`: concentric circular bowl centered at **`(352, 352)`**, outer rim radius **`<= 344 px`** (`>= 8 px` `0`-alpha outer border so all 4 corners are transparent), and **inner vertical playable wall step at exact radius `296 px`** (`592 px` playable floor diameter). Bowl 1 reuses `world/arena_bowl.png`, and `bg_pedestal.png` stays the sole opaque backdrop (`modulate` tinted per bowl in code).
+2. **Concentric Centering (`±2 px`):** Every hazard (`hazard_*.png`), boss/minion (`enemy_*.png`), and saw ring (`vfx_goliath_saw_ring.png`) must have its visual silhouette center within `±2 px` of `(width / 2, height / 2)` so pure `Sprite2D.rotation` never wobbles off-axis.
+3. **Horizontal Tether Span (`256×64`):** `vfx/vfx_boss_tether.png` must span horizontally from left anchor **`(16, 32)`** to right anchor **`(240, 32)`** (`224 px` active span) so code can place, rotate, and X-scale (`dist / 224.0`) between the two Gemini Idols.
+4. **Alpha & Corner-Pixel Gate:** All **`12` M3 files** must be **`8-bit RGBA` PNGs (`color_type = 6`)** with **`alpha == 0` at all four corner pixels** (`>= 8 px` clear `0`-alpha border on all sides—no new opaque exceptions).
+5. **Size Budget:** All `12` M3 PNGs must total **`< 1.8 MB`** on disk (`< 3.5 MB` combined M1 + M2 + M3, well inside the `6.0 MB` repository gate).
+
+---
+
+## 2. Asset list
+
+All paths live under `game/assets/` (`res://assets/` in Godot). Existing M1 (`14`) and M2 (`15`) files remain unchanged.
+
+| # | File Path (`game/assets/...`) | Purpose | Pixel Size | Transparent BG | Short Visual Description & Subject Prompt Suffix |
+|---:|---|---|---|---|---|
+| 1 | `world/arena_bowl_foundry.png` | Bowl 2 (*Slag Foundry*) playable arena & foundry rim | `704×704` | **Yes** (`RGBA`) | Circular sunken dark-iron foundry crucible floor (`#231A18` / `#382622`) scored with riveted steel deck plates and subtle dim ember-slag seams (kept dark & low-contrast so sprites pop), ringed by a thick weathered bronze-and-black-iron industrial furnace wall (`#C97A34` / `#5C6672`) with glowing magma rivets (`#FF5722`). **Exact geometry:** centered at `(352, 352)`, outer rim radius `344 px` (`>= 8 px` transparent margin), **inner playable wall boundary at exact radius `296 px`**. |
+| 2 | `world/arena_bowl_sanctum.png` | Bowl 3 (*Astral Sanctum*) playable arena & sanctum rim | `704×704` | **Yes** (`RGBA`) | Circular sunken obsidian-indigo starstone mirror floor (`#171A2B` / `#252A44`) inlaid with subtle dark-gold astrolabe rings and faint constellation lines (kept dark & low-contrast for gameplay clarity), ringed by an ornate pale-gold and silver-brass celestial sanctum wall (`#FFE082` / `#E8B243`) set with glowing cyan rune prisms (`#2CE8F5`). **Exact geometry:** centered at `(352, 352)`, outer rim radius `344 px` (`>= 8 px` transparent margin), **inner playable wall boundary at exact radius `296 px`**. |
+| 3 | `hazards/hazard_bumper_pillar.png` | Floor Hazard 1: Pinball bumper obstacle (`r = 26 px`) | `128×128` | **Yes** (`RGBA`) | Concentric octagonal burnished-brass and dark-basalt pinball bumper column seen straight from above (`104 px` diameter centered at `(64, 64)`, rendered at `60×60 px` in-game), ringed with 8 spring-loaded specular-gold shock studs (`#FFE082`) and a glowing electric-cyan impact rune cap (`#2CE8F5`). |
+| 4 | `hazards/hazard_oil_slick.png` | Floor Hazard 2: Low-friction skate / tar puddle (`r = 54 px`) | `160×160` | **Yes** (`RGBA`) | Concentric rounded puddle of glossy pitch-black demon tar (`#121018`, `136 px` diameter centered at `(80, 80)`, rendered at `120×120 px` in-game) with swirling iridescent teal-and-violet oil-sheen highlights (`#34B8A8` / `#9B5DE5`), small tar bubbles, and a crisp comic ink puddle contour. |
+| 5 | `hazards/hazard_magnetic_drain.png` | Floor Hazard 3: Vortex pull coil & spin drain (`r = 68 px`) | `160×160` | **Yes** (`RGBA`) | Concentric recessed dark-iron lodestone vortex grate (`140 px` diameter centered at `(80, 80)`, rendered at `144×144 px` in-game) with 6 inward-spiraling copper induction coils and crackling violet-cyan magnetic arcs (`#B85CFF` / `#2CE8F5`) framing a dark sunken central drain core (`60 px` inner ring). |
+| 6 | `hazards/hazard_furnace_vent.png` | Floor Hazard 4: Timed magma eruption grate (`r = 46 px`) | `128×128` | **Yes** (`RGBA`) | Concentric heavy circular blackened-iron and brass floor exhaust grate (`108 px` diameter centered at `(64, 64)`, rendered at `100×100 px` in-game) with bold riveted cross-bars revealing glowing crimson-orange magma embers (`#FF5722` / `#B8252E`) deep inside the slots. |
+| 7 | `enemies/enemy_skull_top.png` | Summoned Minion: Bone Regent's 1-shot Skull-Top (`r = 24 px`) | `128×128` | **Yes** (`RGBA`) | Concentric pale-ivory carved demon-skull spinning top seen straight from above (`104 px` diameter centered at `(64, 64)`, rendered at `56×56 px` in-game) ringed with jagged bone-spur teeth (`#ECE6DC`), dark bronze spindle cap, and glowing cyan necromantic eye sockets (`#2CE8F5`). |
+| 8 | `enemies/enemy_boss_regent.png` | Boss 1 (*Bowl 1*): **Bone Regent** (`r = 56 px`) | `192×192` | **Yes** (`RGBA`) | Massive concentric ossuary monarch war-top seen straight from above (`168 px` diameter centered at `(96, 96)`, rendered at `128×128 px` in-game), built from a ring of carved ivory skulls (`#ECE6DC`), royal crimson lacquer armor plates (`#B8252E`), and an 8-pointed gilded bone crown (`#E8B243`) around a glowing cyan-jade necromantic core. |
+| 9 | `enemies/enemy_boss_goliath.png` | Boss 2 (*Bowl 2*): **Furnace Goliath** core hull (`r = 60 px`) | `192×192` | **Yes** (`RGBA`) | Massive concentric industrial siege-furnace dreadnought top seen straight from above (`170 px` diameter centered at `(96, 96)`, rendered at `136×136 px` in-game), armored in thick riveted gunmetal-iron plates (`#2C2A38` / `#5C6672`) with 6 glowing magma exhaust ports and a white-hot molten crucible core (`#FF5722` / `#FFE082`). |
+| 10 | `vfx/vfx_goliath_saw_ring.png` | Furnace Goliath's outer **Rotating Saw Ring** (`r = 92 px`) | `256×256` | **Yes** (`RGBA`) | Concentric hollow circular-saw armor ring centered at `(128, 128)` (`232 px` outer tooth tip diameter, **completely transparent hollow interior `r < 72 px`** so `enemy_boss_goliath.png` shows through cleanly; rendered at `204×204 px` when Armed), featuring 12 hooked steel buzzsaw teeth (`#BCC6D0`), brass rivet track, and orange friction-spark accents (`#FF9E1B`). |
+| 11 | `enemies/enemy_boss_gemini.png` | Boss 3 (*Bowl 3*): **Gemini Idols** twin boss hull (`r = 46 px`) | `160×160` | **Yes** (`RGBA`) | Concentric ornate twin-aspect astral idol war-top seen straight from above (`140 px` diameter centered at `(80, 80)`, rendered at `104×104 px` in-game), forged in polished burnished gold (`#E8B243`) and dark starstone (`#1E1D28`) with 4 symmetrical crescent-blade wings and a radiant white-cyan prism core (`#BFF9FF` / `#2CE8F5`) suitable for subtle cyan/magenta pair tinting. |
+| 12 | `vfx/vfx_boss_tether.png` | Gemini Idols' live **Arcane Tether Lightning Beam** | `256×64` | **Yes** (`RGBA`) | Horizontal high-voltage twin-helix arcane lightning conduit (`#FF62D8` magenta and `#2CE8F5` cyan intertwined outer arcs around a blazing `#FFFFFF` core with crisp black ink crackle forks) spanning cleanly from left anchor **`(16, 32)`** to right anchor **`(240, 32)`** (`224 px` active span, `>= 8 px` clear `0`-alpha border on all 4 edges). |
