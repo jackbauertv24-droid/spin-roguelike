@@ -46,6 +46,15 @@ All runs go through `tools/dispatch.sh <agent> <workdir> <outdir> "<prompt>"`. I
 - **Claude merges** to `main`, pushes, and CI deploys Pages. Agents never push.
 - **Progress:** a `TASKS.md` in the repo listing task, owner, status and report link.
 
+## 4a. Agent sessions (hybrid, adopted 12-01)
+
+- **One persistent session per role per milestone.** Follow-up tasks for the same role resume that role's session
+  (`codex exec resume <id>`, `agy --conversation <id>`) instead of starting cold. Session IDs are recorded per task
+  in the private run records.
+- **Fresh session at each milestone boundary**, primed by a short role notes file the agent maintains itself
+  (`docs/roles/<role>.md`: key decisions, code or asset map, gotchas). That file is the role's memory between milestones.
+- **Measured:** resumed-session tasks are compared with fresh ones in the metrics table (time, tokens).
+
 ## 5. Safety limits for unsandboxed agents
 
 - Work only inside the assigned workdir or worktree; no installs, no system-wide commands, no git push.
@@ -63,7 +72,7 @@ Generated with `node tools/metrics.mjs <runs-dir>` from each run's `run.meta` an
 | T02-X cross-check | OpenCode | 4.1 + 3.9 + 3.8 | 175,297+ | 2 | **no** | M | reasoning hit output length every time |
 | T03 sprite test | Codex | 3.9 | 33,702 | 0 | yes | S | real alpha |
 | T04 M1 art | Codex | 11.9 | 156,807 | 0 | yes | S | 14 sprites, 1.0 MB |
-| T05 M1 code | Codex | 8.3 | 69,764 | — | review pending | — | |
+| T05 M1 code | Codex | 8.3 | 69,764 | 0 | yes (62 tests pass, CI smoke OK) | S | 1,350 lines; first build playable |
 | T07 play test | agy | running | | | | | |
 
 ## 6. Lessons learned (newest last)
