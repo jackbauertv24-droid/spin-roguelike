@@ -1,0 +1,3 @@
+{ "id": "T21", "title": "M2 bug fixes from QA", "agent": "codex", "role": "engineer", "session": "resume",
+  "allowed": ["game/**", "reports/T21-m2-fixes.md", "docs/roles/engineer.md"],
+  "deliverables": ["reports/T21-m2-fixes.md"], "gates": ["godot-tests", "result-json"] }
