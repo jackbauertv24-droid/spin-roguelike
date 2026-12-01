@@ -7,6 +7,7 @@ const Art := preload("res://scripts/art.gd")
 const Hud := preload("res://scripts/hud.gd")
 const RunSeed := preload("res://scripts/run_seed.gd")
 const ResultCard := preload("res://scripts/result_card.gd")
+const COPY_FALLBACK_STATUS := "Select Copy to keep the challenge link."
 
 var sim: Sim
 var run_day := ""
@@ -110,8 +111,11 @@ func prepare_card(serial: int) -> void:
 		hud.share_status.text = "Could not generate the PNG."
 
 func on_browser_finish(args: Array) -> void:
-	if int(args[0]) == run_serial and sim.phase == T.Phase.END:
-		hud.share_status.text = str(args[1])
+	if int(args[0]) != run_serial or sim.phase != T.Phase.END:
+		return
+	var status := str(args[1])
+	if not status.is_empty() or hud.share_status.text == COPY_FALLBACK_STATUS:
+		hud.share_status.text = status
 
 func end_action(target: int) -> void:
 	var filename := "deadspin-%d.png" % sim.run_seed
@@ -125,6 +129,8 @@ func end_action(target: int) -> void:
 				return
 			browser_actions.share(Marshalls.raw_to_base64(card_bytes), filename, browser_finish, run_serial)
 		Hud.SAVE_CARD:
+			if browser_actions != null:
+				browser_actions.dismiss()
 			if OS.has_feature("web"):
 				JavaScriptBridge.download_buffer(card_bytes, filename, "image/png")
 				hud.share_status.text = "PNG download started."

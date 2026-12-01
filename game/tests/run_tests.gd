@@ -30,10 +30,11 @@ func run() -> void:
 	test_new_weapons()
 	test_alloy_effects()
 	test_scene_flow()
+	test_share_fallback_status()
 	test_draft_badges()
 	test_balance()
 	test_idle_after_drafts()
-	print("T22 tests: %d checks, %d failures" % [checks, failures])
+	print("T25 tests: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
 func expect(condition: bool, message: String) -> void:
@@ -862,3 +863,27 @@ func test_qa_hooks() -> void:
 	horde.apply_qa(RunSeed.parse_qa("?qa_bowl=2"))
 	expect(horde.qa_run and not horde.qa_god and horde.wave == 1 and not horde.boss_active
 		and horde.enemies.size() == 3, "QA bowl alone starts its horde")
+
+func test_share_fallback_status() -> void:
+	var game := Main.instantiate()
+	root.add_child(game)
+	game.sim.phase = T.Phase.END
+	game.refresh(0.0)
+	game.on_browser_finish([game.run_serial, "Select Copy to keep the challenge link."])
+	expect(game.hud.share_status.text == "Select Copy to keep the challenge link.",
+		"clipboard fallback sets copy instruction on the end screen")
+	game.on_browser_finish([game.run_serial - 1, ""])
+	expect(game.hud.share_status.text == "Select Copy to keep the challenge link.",
+		"stale run serial does not clear active copy instruction")
+	game.on_browser_finish([game.run_serial, ""])
+	expect(game.hud.share_status.text == "",
+		"closing the clipboard fallback panel clears the copy instruction")
+	game.hud.share_status.text = "PNG download started."
+	game.on_browser_finish([game.run_serial, ""])
+	expect(game.hud.share_status.text == "PNG download started.",
+		"empty fallback callback preserves unrelated share status")
+	game.free()
+
+	var output := []
+	var code := OS.execute("node", [ProjectSettings.globalize_path("res://tests/result_share_test.mjs")], output, true)
+	expect(code == 0, "browser share helper Node suite passes: " + "".join(output).strip_edges())
