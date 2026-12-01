@@ -15,6 +15,7 @@ const SHARE_CARD := -4
 const SAVE_CARD := -5
 const COPY_LINK := -6
 const SOCKET_TARGET := 10
+const CORE_TARGET := 20
 
 var wave_label: Label
 var qa_label: Label
@@ -27,8 +28,19 @@ var speed_label: Label
 var overdrive_label: Label
 var launch_label: Label
 var parry_label: Label
+var play_hint: Panel
+var play_hint_icon: Sprite2D
+var play_hint_label: Label
+var draft_hint: Panel
+var draft_hint_icon: Sprite2D
+var draft_hint_label: Label
 var draft: Control
+var draft_core_icon: Sprite2D
 var end_screen: Control
+var end_cores: Control
+var end_core_banner: Label
+var end_core_cards: Array[Dictionary] = []
+var end_core_info: Label
 var cards: Array[Dictionary] = []
 var draft_sockets: Array[Button] = []
 var gyro: Label
@@ -36,6 +48,7 @@ var reforge_button: Button
 var last_hand: Array[int] = []
 var last_socket := -1
 var last_reforge := false
+var last_draft_core := -1
 var end_title: Label
 var end_stats: Label
 var end_icons: Control
@@ -45,12 +58,27 @@ var share_card: Button
 var save_card: Button
 var copy_link: Button
 var restart: Button
+var fps_panel: Panel
+var fps_label: Label
+var show_fps := false
+var fps_elapsed := 0.0
+var fps_frames := 0
 var rpm_fraction := 0.0
 var launch_fraction := 1.0
 var parry_fraction := 1.0
 var rpm_color := CYAN
 var parry_flash := 0.0
+var parry_pulse := 0.0
+var refund_flash := 0.0
+var player_hit_flash := 0.0
 var urgent_clock := 0.0
+var hints_done := false
+var hints_suppressed := false
+var active_play_hint := -1
+var play_hint_fade := 0.0
+var hint2_triggered := false
+var hint2_dismissed := false
+var hint2_elapsed := 0.0
 var pill_track := style(TRACK, Color.TRANSPARENT, 5, 0)
 var pill_ready := style(CYAN, Color.TRANSPARENT, 5, 0)
 var pill_dimmed := style(CYAN.darkened(0.55), Color.TRANSPARENT, 5, 0)
@@ -75,6 +103,7 @@ func configure(stamp: String, art: Art) -> void:
 	boss_bar.add_theme_stylebox_override("fill", style(Color("#e0343e"), GOLD, 4, 1))
 	add_child(boss_bar)
 	speed_label = label(self, "", T.RPM_LABEL, 34, HORIZONTAL_ALIGNMENT_CENTER)
+	speed_label.pivot_offset = T.RPM_LABEL.size * 0.5
 	label(self, "RPM", T.RPM_UNIT_LABEL, 20, HORIZONTAL_ALIGNMENT_CENTER)
 	overdrive_label = label(self, "OVERDRIVE!", T.OVERDRIVE_LABEL, 30, HORIZONTAL_ALIGNMENT_CENTER)
 	overdrive_label.modulate = GOLD
@@ -84,9 +113,18 @@ func configure(stamp: String, art: Art) -> void:
 		T.STAMP_FONT, HORIZONTAL_ALIGNMENT_RIGHT)
 	version.modulate.a = T.STAMP_ALPHA
 
+	var combat_hint := make_hint_banner(self, T.HINT_PLAY_RECT, 20)
+	play_hint = combat_hint.panel
+	play_hint_icon = combat_hint.icon
+	play_hint_label = combat_hint.label
+
 	draft = overlay()
 	draft_title = label(draft, "", T.DRAFT_TITLE, 34, HORIZONTAL_ALIGNMENT_CENTER)
-	art.sprite(draft, Art.CORE, 0, T.BLUEPRINT_CENTER, T.CORE_SIZE)
+	var forge_hint := make_hint_banner(draft, T.HINT_DRAFT_RECT, 19)
+	draft_hint = forge_hint.panel
+	draft_hint_icon = forge_hint.icon
+	draft_hint_label = forge_hint.label
+	draft_core_icon = art.sprite(draft, Art.CORE, 0, T.BLUEPRINT_CENTER, T.CORE_SIZE)
 	draft_sockets = make_slots(draft, T.BLUEPRINT_CENTER)
 	gyro = label(draft, "", T.GYRO_LABEL, 23, HORIZONTAL_ALIGNMENT_CENTER)
 	gyro.modulate = CYAN
@@ -104,7 +142,24 @@ func configure(stamp: String, art: Art) -> void:
 	reforge_button = button(draft, "REFORGE (-300 RPM)", T.REFORGE_RECT)
 
 	end_screen = overlay()
+	end_cores = Control.new()
+	end_cores.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	end_screen.add_child(end_cores)
+	end_core_banner = label(end_cores, "", T.END_CORE_BANNER, 21, HORIZONTAL_ALIGNMENT_CENTER)
+	for core_id in T.CORE_SLUGS.size():
+		var bounds := core_rect(core_id)
+		var card_btn := button(end_cores, "", bounds)
+		var icon := Sprite2D.new()
+		icon.position = Vector2(bounds.size.x * 0.5, 38.0)
+		card_btn.add_child(icon)
+		var short_lbl := label(card_btn, T.CORE_SHORT_NAMES[core_id],
+			Rect2(0, 69, bounds.size.x, 22), 17, HORIZONTAL_ALIGNMENT_CENTER)
+		var tag_lbl := label(card_btn, "",
+			Rect2(0, 89, bounds.size.x, 17), 12, HORIZONTAL_ALIGNMENT_CENTER)
+		end_core_cards.append({"button": card_btn, "icon": icon, "name": short_lbl, "tag": tag_lbl})
+	end_core_info = label(end_cores, "", T.END_CORE_INFO, 17, HORIZONTAL_ALIGNMENT_CENTER)
 	end_title = label(end_screen, "", T.END_TITLE, 50, HORIZONTAL_ALIGNMENT_CENTER)
+	end_title.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 	end_stats = label(end_screen, "", T.END_STATS, 25, HORIZONTAL_ALIGNMENT_CENTER)
 	end_icons = Control.new()
 	end_icons.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -122,17 +177,79 @@ func configure(stamp: String, art: Art) -> void:
 		save_card.position.x = (T.VIEW.x - save_card.size.x) * 0.5
 	restart = button(end_screen, "SPIN AGAIN", restart_rect())
 
-func reset() -> void:
+	fps_panel = Panel.new()
+	fps_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fps_panel.position = T.FPS_RECT.position
+	fps_panel.size = T.FPS_RECT.size
+	fps_panel.z_index = 40
+	fps_panel.add_theme_stylebox_override("panel", style(Color("#100c15cc"), CYAN.darkened(0.35), 8, 1))
+	fps_panel.hide()
+	add_child(fps_panel)
+	fps_label = label(fps_panel, "", Rect2(8, 0, T.FPS_RECT.size.x - 16.0, T.FPS_RECT.size.y),
+		16, HORIZONTAL_ALIGNMENT_CENTER)
+	fps_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	fps_label.modulate = CYAN
+
+func make_hint_banner(parent: Node, bounds: Rect2, font_size: int) -> Dictionary:
+	var panel := Panel.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.position = bounds.position
+	panel.size = bounds.size
+	panel.add_theme_stylebox_override("panel", style(Color("#181521d8"), CYAN, 12, 2))
+	panel.hide()
+	parent.add_child(panel)
+	var icon := Sprite2D.new()
+	icon.position = Vector2(34.0, bounds.size.y * 0.5)
+	panel.add_child(icon)
+	var text_lbl := label(panel, "", Rect2(64, 2, bounds.size.x - 74.0, bounds.size.y - 4.0), font_size)
+	text_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	text_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	text_lbl.modulate = GOLD
+	return {"panel": panel, "icon": icon, "label": text_lbl}
+
+func reset(completed_hints := false, suppress_hints := false) -> void:
 	urgent_clock = 0.0
 	parry_flash = 0.0
+	parry_pulse = 0.0
+	refund_flash = 0.0
+	player_hit_flash = 0.0
+	hints_done = completed_hints
+	hints_suppressed = suppress_hints
+	active_play_hint = -1
+	play_hint_fade = 0.0
+	hint2_triggered = false
+	hint2_dismissed = false
+	hint2_elapsed = 0.0
+	play_hint.hide()
+	draft_hint.hide()
+	speed_label.scale = Vector2.ONE
+	launch_label.text = "LAUNCH"
+	launch_label.modulate = Color.WHITE
 	draft.hide()
 	last_hand.clear()
+	last_draft_core = -1
 	end_screen.hide()
 	share_status.text = ""
 	set_card_ready(false)
 	for icon in end_icons.get_children():
 		end_icons.remove_child(icon)
 		icon.queue_free()
+
+func set_fps_enabled(enabled: bool) -> void:
+	show_fps = enabled
+	fps_panel.visible = enabled
+	fps_elapsed = T.FPS_PERIOD
+	fps_frames = 0
+
+func complete_hints() -> void:
+	hints_done = true
+	draft_hint.hide()
+
+func on_launch_refunded(_point: Vector2) -> void:
+	refund_flash = T.REFUND_FLASH_TIME
+
+func on_player_hit(_point: Vector2, _loss: float) -> void:
+	player_hit_flash = T.PLAYER_HIT_FLASH_TIME
 
 func sync(sim: Sim, dt: float, guard: float, art: Art) -> void:
 	var remaining := maxi(0, T.WAVE_TIME - int(sim.stage_ticks / float(T.HZ)))
@@ -146,17 +263,31 @@ func sync(sim: Sim, dt: float, guard: float, art: Art) -> void:
 	speed_label.text = str(roundi(sim.rpm))
 	overdrive_label.visible = sim.rpm >= T.OVERDRIVE_RPM
 	rpm_color = GOLD if overdrive_label.visible else (RED if sim.rpm < T.DANGER_RPM else CYAN)
-	speed_label.modulate = rpm_color
+	player_hit_flash = maxf(0.0, player_hit_flash - dt)
+	parry_pulse = maxf(0.0, parry_pulse - dt)
+	refund_flash = maxf(0.0, refund_flash - dt)
+	speed_label.modulate = RED if player_hit_flash > 0.0 else rpm_color
+	var pulse_scale := lerpf(1.0, T.PARRY_PULSE_SCALE, parry_pulse / T.PARRY_PULSE_TIME) if (
+		parry_pulse > 0.0 and sim.phase == T.Phase.PLAY) else 1.0
+	speed_label.scale = Vector2.ONE * pulse_scale
+	if refund_flash > 0.0 and sim.phase == T.Phase.PLAY:
+		launch_label.text = "LAUNCH READY!"
+		launch_label.modulate = GOLD
+	else:
+		launch_label.text = "LAUNCH"
+		launch_label.modulate = Color.WHITE
 	rpm_fraction = sim.rpm / T.MAX_RPM
-	launch_fraction = 1.0 - sim.launch_cd / T.LAUNCH_COOLDOWN
+	launch_fraction = 1.0 - sim.launch_cd / sim.max_launch_cd()
 	parry_fraction = 1.0 - sim.parry_cd / T.PARRY_COOLDOWN
 	var dim := parry_flash > 0.0
 	parry_flash = maxf(0.0, parry_flash - dt)
 	parry_label.modulate.a = T.AIM_DIM if dim else 1.0
 	if sim.phase == T.Phase.DRAFT and (not draft.visible or last_hand != sim.draft_hand
-			or last_socket != sim.target_socket or last_reforge != sim.draft_rerolled):
+			or last_socket != sim.target_socket or last_reforge != sim.draft_rerolled
+			or last_draft_core != sim.core):
 		update_draft(sim, art)
 	draft.visible = sim.phase == T.Phase.DRAFT
+	sync_hints(sim, dt, art)
 	var show_top := not draft.visible and sim.phase != T.Phase.END
 	wave_label.visible = show_top
 	qa_label.visible = sim.qa_run and show_top
@@ -187,10 +318,129 @@ func sync(sim: Sim, dt: float, guard: float, art: Art) -> void:
 		end_title.modulate = GOLD if sim.won else RED
 		end_stats.text = "BOSSES  %d/3\nTIME  %s\nPEAK RPM  %d\nKILLS  %d\nPARRIES  %d" % [
 			sim.bosses_slain, clock_text(int(sim.sim_time)), roundi(sim.peak), sim.kills, sim.parries]
-		art.sprite(end_icons, Art.CORE, 0, T.END_BLUEPRINT_CENTER, T.CORE_SIZE)
+		var center_core := Sprite2D.new()
+		center_core.texture = art.core_texture(sim.core)
+		center_core.position = T.END_BLUEPRINT_CENTER
+		if center_core.texture != null:
+			center_core.scale = T.CORE_SIZE / center_core.texture.get_size()
+		end_icons.add_child(center_core)
 		update_slots(make_slots(end_icons, T.END_BLUEPRINT_CENTER), sim, art, -1)
 	restart.disabled = guard > 0.0
+	sync_fps(dt, art)
 	queue_redraw()
+
+func sync_hints(sim: Sim, dt: float, art: Art) -> void:
+	if sim.phase == T.Phase.DRAFT:
+		if hint2_triggered:
+			hint2_dismissed = true
+		active_play_hint = -1
+		play_hint.hide()
+		var show_draft_hint := not hints_done and not hints_suppressed
+		draft_hint.visible = show_draft_hint
+		if show_draft_hint:
+			set_hint_visual(draft_hint_icon, draft_hint_label, 2, art)
+		return
+	draft_hint.hide()
+	if sim.phase != T.Phase.PLAY or sim.wave > 0 or hints_suppressed:
+		active_play_hint = -1
+		play_hint.hide()
+		return
+	var want_hint1 := sim.launches == 0 and (not hints_done or sim.sim_time >= T.HINT_IDLE_TIME)
+	if want_hint1:
+		active_play_hint = 0
+		play_hint_fade = T.HINT_FADE_TIME
+		set_hint_visual(play_hint_icon, play_hint_label, 0, art)
+		play_hint.modulate.a = 1.0
+		play_hint.show()
+		return
+	if not hints_done and sim.launches > 0 and not hint2_dismissed:
+		if not hint2_triggered and (sim.saw_spawned or sim.boss_active or sim.unparried_hits > 0):
+			hint2_triggered = true
+			hint2_elapsed = 0.0
+		if hint2_triggered:
+			hint2_elapsed += dt
+			if sim.parries >= 1 or hint2_elapsed >= T.HINT_PARRY_MAX_TIME:
+				hint2_dismissed = true
+			else:
+				active_play_hint = 1
+				play_hint_fade = T.HINT_FADE_TIME
+				set_hint_visual(play_hint_icon, play_hint_label, 1, art)
+				play_hint.modulate.a = 1.0
+				play_hint.show()
+				return
+	if active_play_hint >= 0:
+		play_hint_fade = maxf(0.0, play_hint_fade - dt)
+		if play_hint_fade <= 0.0:
+			active_play_hint = -1
+			play_hint.hide()
+		else:
+			play_hint.modulate.a = play_hint_fade / T.HINT_FADE_TIME
+	else:
+		play_hint.hide()
+
+func set_hint_visual(icon: Sprite2D, lbl: Label, step: int, art: Art) -> void:
+	lbl.text = T.HINT_TEXTS[step]
+	var tex := art.texture(Art.HINTS[step])
+	icon.texture = tex
+	icon.visible = tex != null
+	if tex != null:
+		icon.scale = T.HINT_ICON_SIZE / tex.get_size()
+
+func sync_fps(dt: float, art: Art) -> void:
+	if not show_fps:
+		fps_panel.hide()
+		return
+	fps_panel.show()
+	if dt > 0.0:
+		fps_elapsed += dt
+		fps_frames += 1
+	if fps_elapsed >= T.FPS_PERIOD or fps_label.text.is_empty():
+		var engine_fps := roundi(Engine.get_frames_per_second())
+		var fps := roundi(fps_frames / fps_elapsed) if (fps_frames > 0 and fps_elapsed > 0.0) else (
+			engine_fps if engine_fps >= 5 else T.HZ)
+		fps = maxi(1, fps)
+		var ms := (fps_elapsed / fps_frames) * 1000.0 if fps_frames > 0 else 1000.0 / float(fps)
+		fps_label.text = "FPS %d | %.1f MS | ATLAS %d | FX %d/%d" % [
+			fps, ms, art.atlas_count, art.active_fx_count(), T.PARTICLE_POOL_SIZE]
+		fps_elapsed = 0.0
+		fps_frames = 0
+
+func update_end_cores(unlocked_ids: Array, equipped_id: int, newly_unlocked: Array[int],
+		art: Art, locked_prompt_id := -1) -> void:
+	if not newly_unlocked.is_empty():
+		var names := PackedStringArray()
+		for id in newly_unlocked:
+			names.append(T.CORE_NAMES[id])
+		end_core_banner.text = "CORE UNLOCKED: %s!" % " & ".join(names)
+		end_core_banner.modulate = GOLD
+	else:
+		end_core_banner.text = "IDOL CORES - TAP TO EQUIP NEXT RUN"
+		end_core_banner.modulate = CYAN
+	for core_id in end_core_cards.size():
+		var card := end_core_cards[core_id]
+		var btn: Button = card.button
+		var icon: Sprite2D = card.icon
+		var name_lbl: Label = card.name
+		var tag_lbl: Label = card.tag
+		var is_unlocked := unlocked_ids.has(core_id)
+		var is_equipped := core_id == equipped_id
+		var tex := art.core_texture(core_id)
+		icon.texture = tex
+		if tex != null:
+			icon.scale = T.END_CORE_ICON_SIZE / tex.get_size()
+		icon.modulate = Color.WHITE if is_unlocked else Color(0.38, 0.38, 0.42, 1.0)
+		var border := CYAN if is_equipped else (GOLD if is_unlocked else TRACK)
+		var fill := Color("#23212f") if is_unlocked or is_equipped else Color("#1b1925")
+		btn.add_theme_stylebox_override("normal", style(fill, border, 14, 3 if is_equipped else 2))
+		name_lbl.modulate = CYAN if is_equipped else (GOLD if is_unlocked else Color("#8a8d9e"))
+		tag_lbl.text = "EQUIPPED" if is_equipped else ("UNLOCKED" if is_unlocked else "LOCKED")
+		tag_lbl.modulate = CYAN if is_equipped else (GOLD if is_unlocked else Color("#6e7182"))
+	if locked_prompt_id >= 0 and locked_prompt_id < T.CORE_LOCKED_TEXT.size():
+		end_core_info.text = T.CORE_LOCKED_TEXT[locked_prompt_id]
+		end_core_info.modulate = GOLD
+	else:
+		end_core_info.text = T.CORE_TRAITS[clampi(equipped_id, 0, T.CORE_TRAITS.size() - 1)]
+		end_core_info.modulate = Color.WHITE
 
 func set_card_ready(ready: bool) -> void:
 	share_card.disabled = not ready
@@ -202,6 +452,8 @@ static func result_title(sim: Sim) -> String:
 func parry_feedback(result: StringName, _point: Vector2) -> void:
 	if result == &"cooldown":
 		parry_flash = T.PARRY_DIM_TIME
+	elif result == &"success":
+		parry_pulse = T.PARRY_PULSE_TIME
 
 func _draw() -> void:
 	var end := T.GAUGE_START + T.GAUGE_SWEEP
@@ -231,6 +483,9 @@ func target_at(point: Vector2, sim: Sim, guard: float) -> int:
 		if sim.can_reforge() and T.REFORGE_RECT.has_point(point):
 			return REFORGE
 	if sim.phase == T.Phase.END and guard <= 0.0:
+		for core_id in T.CORE_SLUGS.size():
+			if core_rect(core_id).has_point(point):
+				return CORE_TARGET + core_id
 		if restart_rect().has_point(point):
 			return RESTART
 		if share_card.visible and not share_card.disabled and share_card.get_rect().has_point(point):
@@ -240,6 +495,9 @@ func target_at(point: Vector2, sim: Sim, guard: float) -> int:
 		if copy_link.visible and copy_link.get_rect().has_point(point):
 			return COPY_LINK
 	return NO_TARGET
+
+static func core_rect(slot: int) -> Rect2:
+	return Rect2(T.END_CORE_ORIGIN + Vector2(slot * T.END_CORE_STEP, 0.0), T.END_CORE_SIZE)
 
 static func clock_text(seconds: int) -> String:
 	return "%d:%02d" % [int(seconds / 60.0), seconds % 60]
@@ -300,6 +558,11 @@ func update_draft(sim: Sim, art: Art) -> void:
 	last_hand = sim.draft_hand.duplicate()
 	last_socket = sim.target_socket
 	last_reforge = sim.draft_rerolled
+	last_draft_core = sim.core
+	if draft_core_icon != null:
+		draft_core_icon.texture = art.core_texture(sim.core)
+		if draft_core_icon.texture != null:
+			draft_core_icon.scale = T.CORE_SIZE / draft_core_icon.texture.get_size()
 	reforge_button.disabled = not sim.can_reforge()
 	update_slots(draft_sockets, sim, art, sim.target_socket)
 	gyro.text = "BALANCED GYRO (-15% DRAIN)" if sim.balanced_gyro else ""

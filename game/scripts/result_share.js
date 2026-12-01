@@ -1,5 +1,6 @@
 window.deadspinResultShare = (() => {
   const COPY_PROMPT = "Select Copy to keep the challenge link.";
+  const META_KEY = "deadspin_meta_v1";
   let activeRun = 0;
   let closePanel;
 
@@ -86,10 +87,39 @@ window.deadspinResultShare = (() => {
       fallback();
     },
 
-    copy(seed, finish, run) {
+    readMeta() {
+      try {
+        return window.localStorage?.getItem(META_KEY) ?? "";
+      } catch {
+        return "";
+      }
+    },
+
+    writeMeta(raw) {
+      try {
+        if (!window.localStorage) return false;
+        window.localStorage.setItem(META_KEY, String(raw));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
+    copy(seed, coreOrFinish, maybeFinish, maybeRun) {
       closePanel?.(false);
+      const hasCore = typeof coreOrFinish === "string";
+      const core = hasCore ? coreOrFinish : "brass";
+      const finish = hasCore ? maybeFinish : coreOrFinish;
+      const run = hasCore ? maybeRun : maybeFinish;
       const url = new URL(window.location.href);
-      for (const key of ["qa_bowl", "qa_phase", "qa_god"]) url.searchParams.delete(key);
+      for (const key of [...url.searchParams.keys()]) {
+        if (key.startsWith("qa_")) url.searchParams.delete(key);
+      }
+      if (core && core !== "brass") {
+        url.searchParams.set("core", core);
+      } else {
+        url.searchParams.delete("core");
+      }
       url.searchParams.set("seed", seed);
       const link = url.href;
       const fallback = () => {

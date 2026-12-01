@@ -3,6 +3,7 @@ extends RefCounted
 enum Enemy { POT, SAW, SKULL, REGENT, GOLIATH, GEMINI }
 enum Hazard { PILLAR, OIL, MAGNET, VENT }
 enum Weapon { SCYTHE, CLEAVER, TESLA, ANCHOR, HOOK, BUCKLER, FROST, CENSER, INFERNO, CHAKRAM, MORTAR, DYNAMO }
+enum Core { BRASS = 0, GLASS = 1, BASTION = 2, SURGE = 3 }
 enum Phase { PLAY, DRAFT, TOPPLING, END }
 
 const VIEW := Vector2(720, 1280)
@@ -178,9 +179,9 @@ const DRAFT_ICON_CENTER := Vector2(104, 108)
 const DRAFT_ICON_SIZE := Vector2(132, 132)
 const DRAFT_NAME := Rect2(0, 177, 208, 35)
 const DRAFT_STAT := Rect2(0, 218, 208, 35)
-const END_TITLE := Rect2(28, 218, 664, 72)
-const END_STATS := Rect2(110, 302, 500, 180)
-const END_SEED := Rect2(36, 482, 648, 38)
+const END_TITLE := Rect2(28, 232, 664, 68)
+const END_STATS := Rect2(110, 304, 500, 176)
+const END_SEED := Rect2(36, 482, 648, 36)
 const END_SHARE_CARD := Rect2(36, 788, 182, 68)
 const END_SAVE_CARD := Rect2(226, 788, 170, 68)
 const END_COPY_LINK := Rect2(404, 788, 280, 68)
@@ -394,3 +395,89 @@ const VENT_COOLDOWN := 0.25
 const VENT_DAMAGE := [35.0, 0.005]
 const VENT_BURN_TIME := 1.5
 const VENT_BURN_MULT := 0.60
+
+const HEAVY_SLAM_HIT_STOP := 0.035
+const HIT_FLASH_TIME := 0.06
+const HIT_FLASH_TINT := Color(1.75, 1.70, 1.45)
+const SHAKE_MAX := 10.0
+const SHAKE_DECAY := 36.0
+const SHAKE_WALL := 2.5
+const SHAKE_LAUNCH := 3.5
+const SHAKE_HEAVY := 5.5
+const SHAKE_PLAYER_HIT := 6.5
+const SHAKE_PARRY := 7.5
+const SHAKE_BOSS := 10.0
+const BACKDROP_OVERSCALE := Vector2(742, 1318)
+const PARTICLE_POOL_SIZE := 72
+const LABEL_POOL_SIZE := 24
+const POPUP_COALESCE_TIME := 0.06
+const ATLAS_MAX_SPRITE := 256
+const ATLAS_SHEET_SIZE := 2048
+const ATLAS_GUTTER := 2
+const AIM_SCALE_MIN := 0.85
+const AIM_SCALE_MAX := 1.22
+const AIM_STEP_MIN := 30.0
+const AIM_STEP_MAX := 40.0
+const AIM_GOLD_THRESHOLD := 0.85
+const PARRY_SPIN_RATE := 14.0
+const PARRY_RING_SUCCESS_SCALE := 1.85
+const PARRY_NOVA_RADIUS := 92.0
+const PARRY_WHIFF_END_SCALE := 0.62
+const REFUND_FLASH_TIME := 0.28
+const PARRY_PULSE_TIME := 0.18
+const PARRY_PULSE_SCALE := 1.24
+const PLAYER_HIT_FLASH_TIME := 0.16
+
+const CORE_SLUGS := ["brass", "glass", "bastion", "surge"]
+const CORE_NAMES := ["BRASS IDOL", "GLASS IDOL", "BASTION IDOL", "SURGE IDOL"]
+const CORE_SHORT_NAMES := ["BRASS", "GLASS", "BASTION", "SURGE"]
+const CORE_TRAITS := [
+	"BRASS IDOL: BALANCED BASELINE\n1.0x STATS  |  3,500 START RPM",
+	"GLASS IDOL: 2x RPM GAIN  |  FRAGILE HULL\n1.85x HIT LOSS  |  1.25x DRAIN",
+	"BASTION IDOL: 1.35x SLAM & PARRY DMG  |  0.32s PARRY\n0.65x HIT LOSS  |  0.85x DRAIN  |  0.8x GAIN",
+	"SURGE IDOL: 1.22x LAUNCH  |  0.55s CD  |  1.2x WEAPONS\n1.0s REWARD WINDOW  |  0.8x SLAM  |  1.25x LOSS",
+]
+const CORE_LOCKED_TEXT := [
+	"",
+	"LOCKED: Reach 6,000 Peak RPM or 25 Kills in a run",
+	"LOCKED: Slay Bone Regent or land 5 Parries in a run",
+	"LOCKED: Slay Furnace Goliath or forge 2 Alloys in a run",
+]
+const CORE_RPM_GAIN := [1.00, 2.00, 0.80, 1.00]
+const CORE_RPM_LOSS := [1.00, 1.85, 0.65, 1.25]
+const CORE_DRAIN := [1.00, 1.25, 0.85, 1.20]
+const CORE_LAUNCH_SPEED := [1.00, 1.00, 0.90, 1.22]
+const CORE_LAUNCH_CD := [0.75, 0.75, 0.75, 0.55]
+const CORE_REWARD_WINDOW := [0.75, 0.75, 0.75, 1.00]
+const CORE_PARRY_WINDOW := [0.28, 0.28, 0.32, 0.28]
+const CORE_SLAM_DMG := [1.00, 1.00, 1.35, 0.80]
+const CORE_PARRY_DMG := [1.00, 1.00, 1.35, 1.00]
+const CORE_WEAPON_DMG := [1.00, 1.00, 1.00, 1.20]
+const GLASS_UNLOCK_PEAK := 6000.0
+const GLASS_UNLOCK_KILLS := 25
+const BASTION_UNLOCK_BOSSES := 1
+const BASTION_UNLOCK_PARRIES := 5
+const SURGE_UNLOCK_BOSSES := 2
+const SURGE_UNLOCK_ALLOYS := 2
+
+const END_CORE_BANNER := Rect2(36, 22, 648, 30)
+const END_CORE_ORIGIN := Vector2(38, 58)
+const END_CORE_SIZE := Vector2(152, 110)
+const END_CORE_STEP := 164.0
+const END_CORE_ICON_SIZE := Vector2(60, 60)
+const END_CORE_INFO := Rect2(28, 174, 664, 48)
+
+const HINT_PLAY_RECT := Rect2(100, 120, 520, 68)
+const HINT_DRAFT_RECT := Rect2(80, 104, 560, 52)
+const HINT_ICON_SIZE := Vector2(48, 48)
+const HINT_IDLE_TIME := 4.5
+const HINT_PARRY_MAX_TIME := 6.5
+const HINT_FADE_TIME := 0.18
+const HINT_TEXTS := [
+	"PULL BACK & RELEASE TO LAUNCH",
+	"TAP JUST BEFORE CLASH TO PARRY (+900 RPM)",
+	"TAP SOCKET TO AIM ALLOYS  |  DUPLICATES FUSE",
+]
+
+const FPS_RECT := Rect2(20, 1236, 440, 32)
+const FPS_PERIOD := 0.25

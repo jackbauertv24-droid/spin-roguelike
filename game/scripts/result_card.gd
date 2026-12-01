@@ -42,8 +42,9 @@ static func render(parent: Node, sim: Sim, utc_day: String, art: Art) -> PackedB
 	var stats := "SCORE  %d\nBOSSES  %d/3  |  %s\nPEAK RPM  %d  |  KILLS  %d\nTIME  %s  |  PARRIES  %d" % [
 		score, sim.bosses_slain, boss, roundi(sim.peak), sim.kills, Hud.clock_text(int(sim.sim_time)), sim.parries]
 	Hud.label(frame, stats, Rect2(36, 610, 648, 158), 30, HORIZONTAL_ALIGNMENT_CENTER)
-	var challenge := Hud.label(frame, "SEED %d  |  %s UTC" % [sim.run_seed, utc_day],
-		Rect2(36, 792, 648, 52), 30, HORIZONTAL_ALIGNMENT_CENTER)
+	var challenge := Hud.label(frame, "%s  |  SEED %d  |  %s UTC" % [
+		T.CORE_NAMES[sim.core], sim.run_seed, utc_day],
+		Rect2(24, 792, 672, 52), 26, HORIZONTAL_ALIGNMENT_CENTER)
 	challenge.modulate = Hud.GOLD
 
 	await RenderingServer.frame_post_draw

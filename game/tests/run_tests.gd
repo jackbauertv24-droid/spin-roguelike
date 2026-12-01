@@ -32,9 +32,13 @@ func run() -> void:
 	test_scene_flow()
 	test_share_fallback_status()
 	test_draft_badges()
+	test_cores_and_meta()
+	test_game_feel_and_pools()
+	test_onboarding_and_end_cores()
 	test_balance()
+	test_multi_core_balance()
 	test_idle_after_drafts()
-	print("T25 tests: %d checks, %d failures" % [checks, failures])
+	print("T28 tests: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
 func expect(condition: bool, message: String) -> void:
@@ -822,18 +826,34 @@ func test_seed_replay() -> void:
 	expect(first.draft_hand == replay.draft_hand, "same-seed reforges reproduce the same hand")
 
 func test_qa_hooks() -> void:
-	var defaults := {"bowl": 0, "boss": false, "god": false}
+	var defaults := {"bowl": 0, "boss": false, "god": false, "fps": false, "core": RunSeed.NO_CORE, "unlock": false, "hints": -1}
 	expect(RunSeed.parse_qa("?seed=12") == defaults, "normal challenge URLs leave QA hooks off")
 	expect(RunSeed.parse_qa("?qa_phase=boss") == defaults, "boss phase requires a valid bowl")
-	expect(RunSeed.parse_qa("?qa_%62owl=%32&qa_phase=%62oss&qa_god=%31") ==
-		{"bowl": 2, "boss": true, "god": true}, "QA parameters accept percent encoding")
+	var full_encoded := defaults.duplicate()
+	full_encoded.merge({"bowl": 2, "boss": true, "god": true, "fps": true, "core": T.Core.GLASS, "unlock": true, "hints": 1}, true)
+	expect(RunSeed.parse_qa("?qa_%62owl=%32&qa_phase=%62oss&qa_god=%31&qa_fps=%31&qa_core=%67lass&qa_unlock=%31&qa_hints=%31") ==
+		full_encoded, "QA parameters accept percent encoding")
+	var dup_bowl := defaults.duplicate()
+	dup_bowl["god"] = true
 	expect(RunSeed.parse_qa("?qa_bowl=2&qa_bowl=3&qa_phase=boss&qa_god=1") ==
-		{"bowl": 0, "boss": false, "god": true}, "duplicates disable only the affected QA parameter")
-	expect(RunSeed.parse_qa("?qa_bowl=3&qa_phase=boss&qa_phase=boss&qa_god=1&qa_god=1") ==
-		{"bowl": 3, "boss": false, "god": false}, "duplicated phase and god flags stay disabled")
+		dup_bowl, "duplicates disable only the affected QA parameter")
+	var dup_flags := defaults.duplicate()
+	dup_flags["bowl"] = 3
+	expect(RunSeed.parse_qa("?qa_bowl=3&qa_phase=boss&qa_phase=boss&qa_god=1&qa_god=1&qa_fps=1&qa_fps=1&qa_core=glass&qa_core=surge") ==
+		dup_flags, "duplicated phase, god, fps, and core flags stay disabled")
 	for query in ["?qa_bowl=0", "?qa_bowl=4", "?qa_bowl=2%00", "?qa_bowl=01", "?qa_bowl=",
-		"?qa_god", "?qa_god=true", "?qa_god=0", "?qa_god=1%FF", "?qa_god%00=1", "?QA_GOD=1"]:
+		"?qa_god", "?qa_god=true", "?qa_god=0", "?qa_god=1%FF", "?qa_god%00=1", "?QA_GOD=1",
+		"?qa_fps=0", "?qa_core=iron", "?qa_unlock=0", "?qa_hints=2", "?QA_FPS=1"]:
 		expect(RunSeed.parse_qa(query) == defaults, "invalid QA query stays inactive: " + query)
+	var fps_only := Sim.new(42)
+	fps_only.apply_qa(RunSeed.parse_qa("?qa_fps=1&qa_hints=1"))
+	expect(not fps_only.qa_run, "qa_fps and qa_hints alone do not mark the run as qa_run")
+	var qa_core_sim := Sim.new(42)
+	qa_core_sim.apply_qa(RunSeed.parse_qa("?qa_core=surge"))
+	expect(qa_core_sim.qa_run and qa_core_sim.core == T.Core.SURGE, "qa_core forces core and marks qa_run")
+	var qa_unlock_sim := Sim.new(42)
+	qa_unlock_sim.apply_qa(RunSeed.parse_qa("?qa_unlock=1"))
+	expect(qa_unlock_sim.qa_run and qa_unlock_sim.core == T.Core.BRASS, "qa_unlock marks qa_run without changing core")
 	var base := Sim.new(42)
 	var same := Sim.new(42)
 	same.apply_qa(defaults)
@@ -863,6 +883,298 @@ func test_qa_hooks() -> void:
 	horde.apply_qa(RunSeed.parse_qa("?qa_bowl=2"))
 	expect(horde.qa_run and not horde.qa_god and horde.wave == 1 and not horde.boss_active
 		and horde.enemies.size() == 3, "QA bowl alone starts its horde")
+
+func test_cores_and_meta() -> void:
+	expect(RunSeed.parse_core("?seed=42") == RunSeed.NO_CORE, "missing core returns NO_CORE")
+	expect(RunSeed.parse_core("?core=brass") == T.Core.BRASS
+		and RunSeed.parse_core("?%63ore=%67lass") == T.Core.GLASS
+		and RunSeed.parse_core("?core=bastion") == T.Core.BASTION
+		and RunSeed.parse_core("?core=surge") == T.Core.SURGE, "parse_core resolves all 4 slugs and percent encoding")
+	for bad in ["?core=", "?core", "?core=unknown", "?core=GLASS", "?core=glass&core=surge", "?core=glass%00"]:
+		expect(RunSeed.parse_core(bad, T.Core.BASTION) == T.Core.BASTION, "invalid or duplicate core falls back: " + bad)
+
+	expect(RunSeed.parse_meta("") == RunSeed.default_meta(), "empty meta returns default")
+	expect(RunSeed.parse_meta("{bad json") == RunSeed.default_meta(), "corrupt JSON meta returns default")
+	var roundtrip := RunSeed.parse_meta(RunSeed.serialize_meta({"version": 1, "unlocked": [3, 1], "selected": 3, "hints_done": true}))
+	expect(roundtrip == {"version": 1, "unlocked": [0, 1, 3], "selected": 3, "hints_done": true},
+		"meta serializer preserves unlocked cores, ensures Brass, and keeps valid selection")
+	var locked_sel := RunSeed.parse_meta('{"version":1,"unlocked":[0,1],"selected":2,"hints_done":false}')
+	expect(int(locked_sel.selected) == 0, "locked selection falls back to Brass")
+
+	var meta := RunSeed.default_meta()
+	expect(RunSeed.evaluate_unlocks(meta, 5999.0, 24, 0, 4, 1).is_empty(), "below thresholds unlocks nothing")
+	expect(RunSeed.evaluate_unlocks(meta, 6000.0, 0, 0, 0, 0) == [T.Core.GLASS], "6,000 Peak RPM unlocks Glass Idol")
+	var meta_kills := RunSeed.default_meta()
+	expect(RunSeed.evaluate_unlocks(meta_kills, 3500.0, 25, 0, 0, 0) == [T.Core.GLASS], "25 Kills unlocks Glass Idol")
+	expect(RunSeed.evaluate_unlocks(meta, 3500.0, 0, 0, 5, 0) == [T.Core.BASTION], "5 Parries unlocks Bastion Idol")
+	expect(RunSeed.evaluate_unlocks(meta, 3500.0, 0, 0, 0, 2) == [T.Core.SURGE], "2 Alloys unlocks Surge Idol")
+	expect(meta.unlocked == [0, 1, 2, 3], "all four cores unlocked in order")
+
+	# Opening 1-Shot Invariant across all 4 Cores.
+	for core_id in T.CORE_SLUGS.size():
+		var sim := fresh()
+		sim.set_core(core_id)
+		var pot := Enemy.new(T.Enemy.POT, T.CENTER + Vector2.UP * T.INITIAL_RING)
+		pot.age = T.SPAWN_GRACE
+		sim.enemies.append(pot)
+		var dealt := [0.0]
+		sim.damage_popup.connect(func(_pt: Vector2, amt: float, _od: bool) -> void: dealt[0] = amt)
+		expect(sim.launch(Vector2.UP, 1.0), "core %d launches at tick 0" % core_id)
+		for _tick in T.HZ:
+			sim.frame(DT)
+			if sim.kills > 0:
+				break
+		expect(sim.kills == 1 and dealt[0] >= 52.0 and sim.launch_cd == 0.0 and sim.hitstop == 0.0,
+			"core %d 1-shots opening Bowl 1 Pot (>=52 dmg), refunds launch_cd, and triggers zero hitstop" % core_id)
+
+	# Glass Idol 2x positive gains, 1.0x grace loss refund, 1.85x loss, 1.25x drain, flat Whiff/Reforge.
+	var glass := fresh()
+	glass.set_core(T.Core.GLASS)
+	var pot_g := Enemy.new(T.Enemy.POT, T.CENTER + Vector2(68, 0))
+	pot_g.age = T.SPAWN_GRACE
+	glass.enemies.append(pot_g)
+	glass.hurt(pot_g, 100.0)
+	expect(is_equal_approx(glass.rpm, T.START_RPM + 600.0), "Glass Idol grants +600 RPM on Pot kill")
+	glass.open_draft()
+	glass.pick(glass.draft_hand[0])
+	expect(is_equal_approx(glass.rpm, T.START_RPM + 600.0 + 700.0), "Glass Idol grants +700 RPM on Draft bolt")
+	glass.weapons.fill(Sim.NO_WEAPON)
+	glass.socket_tier.fill(0)
+	glass.refresh_build()
+	glass.rpm = T.START_RPM
+	glass.contact_iframe = 0.0
+	var saw_g := Enemy.new(T.Enemy.SAW, T.CENTER + Vector2(75, 0))
+	glass.enemies.append(saw_g)
+	glass.clash(saw_g)
+	var expected_loss := 550.0 * 1.85
+	expect(is_equal_approx(glass.rpm, T.START_RPM - expected_loss), "Glass Idol takes 1.85x contact RPM loss")
+	glass.sim_time = 0.04
+	glass.tap()
+	expect(is_equal_approx(glass.rpm, T.START_RPM + 1800.0),
+		"Glass Idol grace parry refunds 1.0x loss and adds 2.0x parry reward (+1,800 net)")
+	glass.hitstop = 0.0
+	glass.parry_cd = 0.0
+	glass.rpm = T.START_RPM
+	glass.tap()
+	for _step in 17:
+		glass.frame(DT)
+	expect(is_equal_approx(glass.rpm, T.START_RPM - T.PARRY_WHIFF - 17 * DT * T.DRAIN[0] * 1.25),
+		"Glass Idol drains at 1.25x and keeps Parry Whiff flat at -200 RPM")
+	glass.open_draft()
+	var before_reforge := glass.rpm
+	glass.reforge()
+	expect(is_equal_approx(glass.rpm, before_reforge - T.REFORGE_COST), "Reforge cost remains flat -300 RPM on Glass")
+
+	# Bastion Idol stats.
+	var bastion := fresh()
+	bastion.set_core(T.Core.BASTION)
+	bastion.tap()
+	expect(is_equal_approx(bastion.parry_active, 0.32), "Bastion Idol opens a 0.32 s parry window")
+	expect(is_equal_approx(Sim.launch_speed(3500.0, 1.0, T.Core.BASTION),
+		Sim.launch_speed(3500.0, 1.0, T.Core.BRASS) * 0.90), "Bastion launch speed is 0.90x")
+	var saw_b := Enemy.new(T.Enemy.SAW, T.CENTER + Vector2(75, 0))
+	bastion.enemies.append(saw_b)
+	bastion.clash(saw_b)
+	expect(is_equal_approx(bastion.rpm, T.START_RPM + 900.0 * 0.80) and saw_b.hp < 220.0 - 95.0,
+		"Bastion parry grants 0.80x RPM and deals 1.35x counter damage")
+
+	# Surge Idol stats.
+	var surge := fresh()
+	surge.set_core(T.Core.SURGE)
+	surge.add_weapon(T.Weapon.CLEAVER)
+	expect(is_equal_approx(surge.weapon_damage(T.Weapon.CLEAVER),
+		fresh_weapon_damage(T.Core.BRASS, T.Weapon.CLEAVER) * 1.20), "Surge boosts Rim Weapon damage by 1.20x")
+	surge.launch(Vector2.RIGHT, 1.0)
+	expect(is_equal_approx(surge.launch_cd, 0.55) and is_equal_approx(surge.weapon_reward_time, 1.00),
+		"Surge uses 0.55 s launch cooldown and 1.00 s active weapon reward window")
+
+func fresh_weapon_damage(core_id: int, kind: int) -> float:
+	var sim := fresh()
+	sim.set_core(core_id)
+	sim.add_weapon(kind)
+	return sim.weapon_damage(kind)
+
+func test_game_feel_and_pools() -> void:
+	var sim := fresh()
+	var skull := Enemy.new(T.Enemy.SKULL, T.CENTER + Vector2(58, 0))
+	skull.age = T.SPAWN_GRACE
+	sim.enemies.append(skull)
+	sim.velocity = Vector2.RIGHT * 800.0
+	sim.clash(skull)
+	expect(sim.kills == 1 and sim.hitstop == 0.0, "Skull-Top body-slam kill triggers zero hitstop")
+
+	var saw := Enemy.new(T.Enemy.SAW, T.CENTER + Vector2(70, 0))
+	saw.age = T.SPAWN_GRACE
+	saw.hp = 20.0
+	sim.enemies.append(saw)
+	sim.velocity = Vector2.RIGHT * 800.0
+	sim.clash(saw)
+	expect(sim.kills == 2 and is_equal_approx(sim.hitstop, T.HEAVY_SLAM_HIT_STOP),
+		"Crimson Saw-Top core-slam kill triggers 0.035 s heavy hitstop")
+
+	sim = fresh()
+	sim.start_boss()
+	var regent := sim.enemies[0]
+	regent.age = T.SPAWN_GRACE
+	regent.position = T.CENTER + Vector2(80, 0)
+	sim.velocity = Vector2.RIGHT * 700.0
+	sim.clash(regent)
+	expect(is_equal_approx(sim.hitstop, T.HEAVY_SLAM_HIT_STOP), "exposed Boss core slam triggers 0.035 s hitstop")
+
+	var game := Main.instantiate()
+	root.add_child(game)
+	expect(game.art.particle_pool.size() == T.PARTICLE_POOL_SIZE
+		and game.art.label_pool.size() == T.LABEL_POOL_SIZE, "FX pools pre-allocate 72 Sprite2D and 24 Label nodes")
+	var initial_children: int = game.art.effects.get_child_count()
+	for idx in 30:
+		game.art.shatter(T.Enemy.REGENT, T.CENTER)
+	expect(game.art.active_fx_count() == T.PARTICLE_POOL_SIZE
+		and game.art.effects.get_child_count() == initial_children,
+		"particle pool recycles oldest slots at 72 cap with zero node allocations")
+	expect(game.art.shake_px == T.SHAKE_MAX, "boss shatter clamps trauma shake at 10.0 px")
+	game.refresh(DT)
+	expect(game.art.bowl.position != T.CENTER and game.hud.position == Vector2.ZERO,
+		"screen shake offsets arena bowl during PLAY while HUD stays at (0, 0)")
+	game.sim.open_draft()
+	game.refresh(DT)
+	expect(game.art.shake_px == 0.0 and game.art.bowl.position == T.CENTER and game.art.dynamic.position == Vector2.ZERO,
+		"screen shake snaps immediately to zero on modals")
+	game.sim.pick(game.sim.draft_hand[0])
+
+	# Popup coalescing within 0.06 s per enemy.
+	var boss := Enemy.new(T.Enemy.REGENT, T.CENTER + Vector2(100, 0))
+	game.sim.enemies.append(boss)
+	for label_slot in game.art.label_pool:
+		label_slot.active = false
+		label_slot.node.visible = false
+	game.art.popup_coalesce.clear()
+	game.sim.hurt(boss, 30.0, T.Weapon.CLEAVER)
+	game.sim.hurt(boss, 45.0, T.Weapon.SCYTHE)
+	var active_labels := 0
+	var summed_text := ""
+	for label_slot in game.art.label_pool:
+		if label_slot.active:
+			active_labels += 1
+			summed_text = label_slot.node.text
+	expect(active_labels == 1 and summed_text == "75", "rapid multi-socket hits within 60 ms coalesce into one summed popup")
+
+	# Launch refund flash on HUD.
+	var low_pot := Enemy.new(T.Enemy.POT, T.CENTER + Vector2(60, 0))
+	low_pot.hp = 10.0
+	game.sim.enemies.append(low_pot)
+	game.sim.launch_cd = 0.5
+	game.sim.hurt(low_pot, 20.0)
+	game.refresh(0.01)
+	expect(game.hud.launch_label.text == "LAUNCH READY!", "kill while launch cooling flashes LAUNCH READY!")
+	game.free()
+
+func test_onboarding_and_end_cores() -> void:
+	var game := Main.instantiate()
+	game.query_override = "?qa_fps=1"
+	root.add_child(game)
+	expect(game.art.atlas_count >= 30, "runtime sprite atlas packs available <= 256x256 sprites")
+	expect(not game.sim.qa_run and game.hud.fps_panel.visible
+		and game.hud.fps_label.text.begins_with("FPS ") and game.hud.fps_label.text.contains("/72"),
+		"qa_fps=1 displays diagnostic strip without marking qa_run")
+	expect(game.hud.play_hint.visible and game.hud.play_hint_label.text == T.HINT_TEXTS[0]
+		and game.hud.play_hint.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+		"fresh profile shows non-blocking Hint 1 at Bowl 1 start")
+	# Drag directly across Hint 1's rect to prove touch pass-through.
+	touch(Vector2(260, 150), true)
+	var drag := InputEventScreenDrag.new()
+	drag.position = Vector2(260, 320)
+	root.push_input(drag, true)
+	touch(Vector2(260, 320), false)
+	expect(game.sim.launches == 1, "touch drag over Hint 1 passes straight through to launch")
+	for _step in 15:
+		game.refresh(0.02)
+	expect(not game.hud.play_hint.visible, "Hint 1 fades out after first launch")
+
+	game.sim.saw_spawned = true
+	game.refresh(0.02)
+	expect(game.hud.play_hint.visible and game.hud.play_hint_label.text == T.HINT_TEXTS[1],
+		"Hint 2 appears on first Saw-Top spawn")
+	game.sim.stage_ticks = T.MID_BOWL_TICK - 1
+	game._physics_process(DT)
+	game.refresh(0.02)
+	expect(not game.hud.play_hint.visible and game.hud.draft_hint.visible
+		and game.hud.draft_hint_label.text == T.HINT_TEXTS[2] and game.hud.fps_panel.visible,
+		"Draft 1 dismisses Hint 2, shows Hint 3, and keeps FPS strip visible")
+	touch(Vector2(360, 600), true)
+	touch(Vector2(360, 600), false)
+	game.refresh(0.02)
+	expect(bool(game.meta.hints_done) and not game.hud.draft_hint.visible,
+		"picking a Draft card sets hints_done = true")
+
+	# End screen unlock + 4-Core selector layout & locked prompt.
+	game.sim.peak = 6200.0
+	game.sim.change_rpm(-T.MAX_RPM)
+	for _index in 24:
+		game._physics_process(DT)
+	game.refresh(0.02)
+	expect(game.hud.end_screen.visible and game.hud.fps_panel.visible, "End screen keeps FPS strip visible")
+	expect(game.meta.unlocked.has(T.Core.GLASS)
+		and game.hud.end_core_banner.text == "CORE UNLOCKED: GLASS IDOL!",
+		"reaching 6,000 Peak RPM unlocks Glass Idol and shows gold unlock banner")
+	expect(game.hud.end_core_info.get_global_rect().end.y < game.hud.end_title.get_global_rect().position.y,
+		"End-screen 4-Core selector stays cleanly above END_TITLE")
+	for _index in 24:
+		game._physics_process(DT)
+	# Tap locked Surge Core (slot 3) -> shows LOCKED condition without changing selection.
+	var surge_pt: Vector2 = game.hud.core_rect(T.Core.SURGE).get_center()
+	touch(surge_pt, true)
+	touch(surge_pt, false)
+	expect(game.equipped_core == T.Core.BRASS and game.hud.end_core_info.text == T.CORE_LOCKED_TEXT[T.Core.SURGE],
+		"tapping a locked Core keeps current selection and displays its exact unlock requirement")
+	# Tap newly unlocked Glass Core (slot 1) -> equips it and persists in meta.selected.
+	var glass_pt: Vector2 = game.hud.core_rect(T.Core.GLASS).get_center()
+	touch(glass_pt, true)
+	touch(glass_pt, false)
+	expect(game.equipped_core == T.Core.GLASS and int(game.meta.selected) == T.Core.GLASS
+		and game.hud.end_core_cards[T.Core.GLASS].tag.text == "EQUIPPED",
+		"tapping unlocked Glass Core marks it EQUIPPED")
+	touch(T.RESTART_CENTER, true)
+	touch(T.RESTART_CENTER, false)
+	expect(game.sim.phase == T.Phase.PLAY and game.sim.core == T.Core.GLASS and not game.hud.play_hint.visible,
+		"SPIN AGAIN starts Bowl 1 with Glass Idol equipped and completed hints hidden")
+	# Idle 4.5 s nudge still triggers when launches == 0.
+	game.sim.sim_time = 4.6
+	game.refresh(0.02)
+	expect(game.hud.play_hint.visible and game.hud.play_hint_label.text == T.HINT_TEXTS[0],
+		"4.5 s with zero launches re-shows Hint 1 idle nudge")
+
+	# Verify ?qa_unlock=1 unlocks all 4 in session without mutating meta.unlocked.
+	game.meta = RunSeed.default_meta()
+	game.core_chosen_in_session = false
+	game.query_override = "?qa_unlock=1"
+	game.restart()
+	game.sim.change_rpm(-T.MAX_RPM)
+	for _index in 48:
+		game._physics_process(DT)
+	game.refresh(0.02)
+	touch(surge_pt, true)
+	touch(surge_pt, false)
+	expect(game.equipped_core == T.Core.SURGE and game.meta.unlocked == [0] and int(game.meta.selected) == 0,
+		"qa_unlock allows equipping Surge for session without persisting to meta")
+	touch(T.RESTART_CENTER, true)
+	touch(T.RESTART_CENTER, false)
+	expect(game.sim.core == T.Core.SURGE, "SPIN AGAIN under qa_unlock boots into chosen Surge Core")
+	game.free()
+
+func test_multi_core_balance() -> void:
+	for core_id in [T.Core.GLASS, T.Core.BASTION, T.Core.SURGE]:
+		var idle_wins := 0
+		var skilled_wins := 0
+		for row in Balance.run_core(core_id):
+			expect(row.finished, "core %d balance run finished" % core_id)
+			if row.bot == "idle":
+				idle_wins += int(row.survived)
+				expect(row.bosses == 0 and row.peak < T.OVERDRIVE_RPM and row.overdrive == 0.0,
+					"core %d idle never slays Boss 1 or reaches Overdrive" % core_id)
+			elif row.bot == "skilled":
+				skilled_wins += int(row.survived and row.bosses == 3)
+		expect(idle_wins == 0, "core %d idle clears 0/12" % core_id)
+		expect(skilled_wins >= 8, "core %d skilled clears at least 8/12 (got %d)" % [core_id, skilled_wins])
 
 func test_share_fallback_status() -> void:
 	var game := Main.instantiate()

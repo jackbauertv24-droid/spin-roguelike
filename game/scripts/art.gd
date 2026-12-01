@@ -3,6 +3,7 @@ extends Node2D
 const T := preload("res://scripts/tuning.gd")
 const Sim := preload("res://scripts/physics_sim.gd")
 const InputState := preload("res://scripts/input_controller.gd")
+const Enemy := preload("res://scripts/enemy.gd")
 
 const BACKDROP := "res://assets/world/bg_pedestal.png"
 const BOWLS := ["res://assets/world/arena_bowl.png", "res://assets/world/arena_bowl_foundry.png",
@@ -12,7 +13,11 @@ const HAZARDS := ["res://assets/hazards/hazard_bumper_pillar.png", "res://assets
 	"res://assets/hazards/hazard_magnetic_drain.png", "res://assets/hazards/hazard_furnace_vent.png"]
 const SAW_RING := "res://assets/vfx/vfx_goliath_saw_ring.png"
 const TETHER := "res://assets/vfx/vfx_boss_tether.png"
-const CORE := "res://assets/player/player_core.png"
+const CORES := ["res://assets/player/player_core.png", "res://assets/player/core_glass.png",
+	"res://assets/player/core_bastion.png", "res://assets/player/core_surge.png"]
+const CORE := CORES[0]
+const HINTS := ["res://assets/ui/hint_launch.png", "res://assets/ui/hint_parry.png",
+	"res://assets/ui/hint_socket.png"]
 const ENEMIES := ["res://assets/enemies/enemy_clay_pot.png", "res://assets/enemies/enemy_saw_top.png",
 	"res://assets/enemies/enemy_skull_top.png", "res://assets/enemies/enemy_boss_regent.png",
 	"res://assets/enemies/enemy_boss_goliath.png", "res://assets/enemies/enemy_boss_gemini.png"]
@@ -38,6 +43,8 @@ const CHAKRAM := "res://assets/vfx/vfx_proj_chakram.png"
 const SHELL := "res://assets/vfx/vfx_mortar_shell.png"
 
 var textures := {}
+var shared_atlas: ImageTexture
+var atlas_count := 0
 var backdrop: Sprite2D
 var bowl: Sprite2D
 var hazard_sprites: Array[Sprite2D] = []
@@ -47,23 +54,94 @@ var tether: Sprite2D
 var dynamic: Node2D
 var effects: Node2D
 var top: Node2D
+var core_sprite: Sprite2D
 var enemy_sprites := {}
+var hit_flash := {}
+var popup_coalesce := {}
 var weapon_sprites: Array[Sprite2D] = []
 var collars: Array[Sprite2D] = []
 var bridges: Array[Sprite2D] = []
 var projectile_sprites := {}
 var chevrons: Array[Sprite2D] = []
+var particle_pool: Array[Dictionary] = []
+var label_pool: Array[Dictionary] = []
+var particle_cursor := -1
+var label_cursor := -1
+var label_gen := 0
 var aura: Sprite2D
 var ring: Sprite2D
+var ring_spin := 0.0
 var wobble_clock := 0.0
 var aim_flash := 0.0
 var flashed_direction := Vector2.ZERO
+var shake_px := 0.0
+var shake_clock := 0.0
 
 func _ready() -> void:
-	for path in [BACKDROP, SAW_RING, TETHER, CORE, AIM, AURA, PARRY, SPARK, SHARD, LIGHTNING, COLLAR, ARC, NOVA, FLAME, CHAKRAM, SHELL] + ENEMIES + WEAPONS + BOWLS + HAZARDS:
+	var all_paths := [BACKDROP, SAW_RING, TETHER, AIM, AURA, PARRY, SPARK, SHARD, LIGHTNING,
+		COLLAR, ARC, NOVA, FLAME, CHAKRAM, SHELL] + CORES + HINTS + ENEMIES + WEAPONS + BOWLS + HAZARDS
+	for path in all_paths:
 		texture(path)
-	backdrop = sprite(self, BACKDROP, -10, T.VIEW / 2.0, T.BACKDROP_SIZE)
+	build_runtime_atlas(all_paths)
+	backdrop = sprite(self, BACKDROP, -10, T.VIEW / 2.0, T.BACKDROP_OVERSCALE)
 	bowl = sprite(self, BOWLS[0], -5, T.CENTER, T.BOWL_SIZE)
+
+func build_runtime_atlas(paths: Array) -> void:
+	atlas_count = 0
+	var seen := {}
+	var candidates: Array[Dictionary] = []
+	for path in paths:
+		if seen.has(path):
+			continue
+		seen[path] = true
+		var loaded: Texture2D = textures.get(path)
+		if loaded == null:
+			continue
+		var img := loaded.get_image()
+		if img == null or img.is_empty():
+			continue
+		if img.get_width() > T.ATLAS_MAX_SPRITE or img.get_height() > T.ATLAS_MAX_SPRITE:
+			continue
+		if img.is_compressed():
+			img.decompress()
+		if img.get_format() != Image.FORMAT_RGBA8:
+			img.convert(Image.FORMAT_RGBA8)
+		candidates.append({"path": path, "image": img, "w": img.get_width(), "h": img.get_height()})
+	if candidates.is_empty():
+		return
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return a.h > b.h if a.h != b.h else String(a.path) < String(b.path))
+	var sheet := Image.create_empty(T.ATLAS_SHEET_SIZE, T.ATLAS_SHEET_SIZE, false, Image.FORMAT_RGBA8)
+	var gutter := T.ATLAS_GUTTER
+	var cursor_x := gutter
+	var cursor_y := gutter
+	var row_h := 0
+	var placements: Array[Dictionary] = []
+	for entry in candidates:
+		var w: int = entry.w
+		var h: int = entry.h
+		if cursor_x + w + gutter > T.ATLAS_SHEET_SIZE:
+			cursor_x = gutter
+			cursor_y += row_h + gutter * 2
+			row_h = 0
+		if cursor_y + h + gutter > T.ATLAS_SHEET_SIZE:
+			continue
+		sheet.blit_rect(entry.image, Rect2i(Vector2i.ZERO, Vector2i(w, h)), Vector2i(cursor_x, cursor_y))
+		placements.append({"path": entry.path, "rect": Rect2(cursor_x, cursor_y, w, h)})
+		cursor_x += w + gutter * 2
+		row_h = maxi(row_h, h)
+	if placements.is_empty():
+		return
+	shared_atlas = ImageTexture.create_from_image(sheet)
+	if shared_atlas == null:
+		return
+	for placed in placements:
+		var region_tex := AtlasTexture.new()
+		region_tex.atlas = shared_atlas
+		region_tex.region = placed.rect
+		region_tex.filter_clip = true
+		textures[placed.path] = region_tex
+	atlas_count = placements.size()
 
 func texture(path: String) -> Texture2D:
 	if not textures.has(path):
@@ -74,6 +152,11 @@ func texture(path: String) -> Texture2D:
 			push_warning("Missing sprite: " + path)
 		textures[path] = loaded
 	return textures[path]
+
+func core_texture(core_id: int) -> Texture2D:
+	var idx := clampi(core_id, 0, CORES.size() - 1)
+	var tex := texture(CORES[idx])
+	return tex if tex != null else texture(CORE)
 
 func sprite(parent: Node, path: String, layer: int, point: Vector2, dimensions := Vector2.ZERO) -> Sprite2D:
 	var item := Sprite2D.new()
@@ -90,6 +173,8 @@ func reset(sim: Sim) -> void:
 		remove_child(dynamic)
 		dynamic.queue_free()
 	enemy_sprites.clear()
+	hit_flash.clear()
+	popup_coalesce.clear()
 	hazard_sprites.clear()
 	rendered_bowl = -1
 	weapon_sprites.clear()
@@ -97,14 +182,24 @@ func reset(sim: Sim) -> void:
 	bridges.clear()
 	projectile_sprites.clear()
 	chevrons.clear()
+	particle_pool.clear()
+	label_pool.clear()
+	particle_cursor = -1
+	label_cursor = -1
 	aim_flash = 0.0
 	wobble_clock = 0.0
+	ring_spin = 0.0
+	shake_px = 0.0
+	shake_clock = 0.0
+	if bowl != null:
+		bowl.position = T.CENTER
 	dynamic = Node2D.new()
 	add_child(dynamic)
 	saw_ring = sprite(dynamic, SAW_RING, 4, Vector2.ZERO, Vector2(204, 204))
 	tether = sprite(dynamic, TETHER, 2, Vector2.ZERO)
 	effects = Node2D.new()
 	dynamic.add_child(effects)
+	init_pools()
 	aura = sprite(dynamic, AURA, 1, sim.position, T.AURA_SIZE)
 	ring = sprite(dynamic, PARRY, 7, sim.position, T.PARRY_SIZE)
 	top = Node2D.new()
@@ -127,27 +222,131 @@ func reset(sim: Sim) -> void:
 		weapon.z_index = 4
 		top.add_child(weapon)
 		weapon_sprites.append(weapon)
-	sprite(top, CORE, 5, Vector2.ZERO, T.CORE_SIZE)
+	core_sprite = Sprite2D.new()
+	core_sprite.texture = core_texture(sim.core)
+	core_sprite.z_index = 5
+	if core_sprite.texture != null:
+		core_sprite.scale = T.CORE_SIZE / core_sprite.texture.get_size()
+	top.add_child(core_sprite)
 	for index in T.AIM_COUNT:
 		chevrons.append(sprite(dynamic, AIM, 6, Vector2.ZERO, T.AIM_SIZE))
 	sim.impact.connect(spark)
-	sim.damage_popup.connect(popup)
+	sim.enemy_damaged.connect(on_enemy_damaged)
 	sim.shattered.connect(shatter)
 	sim.lightning.connect(zap)
 	sim.parry_feedback.connect(parry_effect)
+	sim.parry_landed.connect(on_parry_landed)
+	sim.launched.connect(on_launched)
+	sim.launch_refunded.connect(on_launch_refunded)
+	sim.player_hit.connect(func(_point: Vector2, _loss: float) -> void:
+		add_shake(T.SHAKE_PLAYER_HIT))
+	sim.ricochet.connect(func(_point: Vector2) -> void:
+		add_shake(T.SHAKE_WALL))
+	sim.heavy_blast.connect(func() -> void:
+		add_shake(T.SHAKE_HEAVY))
 	sim.boss_popup.connect(func(message: String, point: Vector2) -> void:
-		floating_label(point, message, Color("#ffe082")))
+		floating_label(point, message, Color("#ffe082"), 26))
 	sim.nova.connect(nova_effect)
 	sim.flame.connect(flame_effect)
 	sim.fusion.connect(func(point: Vector2) -> void:
-		var item := sprite(effects, SPARK, 7, point)
-		item.scale *= T.FUSION_SPARK_SCALE
-		item.modulate = T.ALLOY_COLORS[T.Alloy.SOLAR]
-		fade(item, T.SPARK_TIME))
+		add_shake(T.SHAKE_HEAVY)
+		emit_particle(SPARK, point, Vector2.ZERO, 0.0, 0.0,
+			Vector2.ONE * T.FUSION_SPARK_SCALE, Vector2.ONE * (T.FUSION_SPARK_SCALE * 1.2),
+			T.ALLOY_COLORS[T.Alloy.SOLAR], T.SPARK_TIME))
 	sim.alloy_forged.connect(func(alloy: int) -> void:
-		floating_label(top.position, "ALLOY: %s!" % T.ALLOY_NAMES[alloy].to_upper(), T.ALLOY_COLORS[alloy]))
+		floating_label(top.position, "ALLOY: %s!" % T.ALLOY_NAMES[alloy].to_upper(), T.ALLOY_COLORS[alloy], 24))
+
+func init_pools() -> void:
+	for _index in T.PARTICLE_POOL_SIZE:
+		var node := Sprite2D.new()
+		node.visible = false
+		node.z_index = 7
+		effects.add_child(node)
+		particle_pool.append({
+			"node": node, "active": false, "elapsed": 0.0, "duration": 0.1,
+			"start_pos": Vector2.ZERO, "vel": Vector2.ZERO,
+			"start_rot": 0.0, "spin": 0.0,
+			"start_scale": Vector2.ONE, "end_scale": Vector2.ONE,
+			"color": Color.WHITE,
+		})
+	for _index in T.LABEL_POOL_SIZE:
+		var lbl := Label.new()
+		lbl.visible = false
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lbl.z_index = 9
+		lbl.add_theme_font_size_override("font_size", 24)
+		lbl.add_theme_color_override("font_outline_color", Color.BLACK)
+		lbl.add_theme_constant_override("outline_size", 5)
+		effects.add_child(lbl)
+		label_pool.append({
+			"node": lbl, "active": false, "gen": 0, "elapsed": 0.0, "duration": T.POPUP_TIME,
+			"start_pos": Vector2.ZERO, "rise": T.POPUP_RISE, "color": Color.WHITE,
+		})
+
+func active_fx_count() -> int:
+	var count := 0
+	for slot in particle_pool:
+		if slot.active:
+			count += 1
+	return count
+
+func add_shake(impulse: float) -> void:
+	shake_px = minf(T.SHAKE_MAX, shake_px + impulse)
+
+func emit_particle(path: String, point: Vector2, vel: Vector2, start_rot: float, spin: float,
+		start_scale: Vector2, end_scale: Vector2, color: Color, duration: float,
+		centered := true, offset := Vector2.ZERO, layer := 7) -> void:
+	if particle_pool.is_empty():
+		return
+	var chosen := -1
+	for step in particle_pool.size():
+		var idx := (particle_cursor + 1 + step) % particle_pool.size()
+		if not particle_pool[idx].active:
+			chosen = idx
+			break
+	if chosen < 0:
+		chosen = (particle_cursor + 1) % particle_pool.size()
+	particle_cursor = chosen
+	var slot: Dictionary = particle_pool[chosen]
+	var node: Sprite2D = slot.node
+	var tex := texture(path)
+	node.texture = tex
+	node.centered = centered
+	node.offset = offset
+	node.z_index = layer
+	node.position = point
+	node.rotation = start_rot
+	node.scale = start_scale
+	node.modulate = color
+	node.visible = tex != null
+	slot.active = true
+	slot.elapsed = 0.0
+	slot.duration = maxf(0.01, duration)
+	slot.start_pos = point
+	slot.vel = vel
+	slot.start_rot = start_rot
+	slot.spin = spin
+	slot.start_scale = start_scale
+	slot.end_scale = end_scale
+	slot.color = color
+
+func scale_for(path: String, dimensions: Vector2) -> Vector2:
+	var tex := texture(path)
+	return dimensions / tex.get_size() if tex != null else Vector2.ONE
 
 func sync(sim: Sim, input: InputState, dt: float, topple_progress: float) -> void:
+	step_pools(dt)
+	for enemy in popup_coalesce.keys():
+		var entry: Dictionary = popup_coalesce[enemy]
+		entry.timer = maxf(0.0, float(entry.timer) - dt)
+		if entry.timer <= 0.0 or not sim.enemies.has(enemy):
+			popup_coalesce.erase(enemy)
+	for enemy in hit_flash.keys():
+		var left := float(hit_flash[enemy]) - dt
+		if left <= 0.0 or not sim.enemies.has(enemy):
+			hit_flash.erase(enemy)
+		else:
+			hit_flash[enemy] = left
 	for enemy in enemy_sprites.keys():
 		if not sim.enemies.has(enemy):
 			enemy_sprites[enemy].queue_free()
@@ -161,10 +360,20 @@ func sync(sim: Sim, input: InputState, dt: float, topple_progress: float) -> voi
 		if item.texture != null:
 			var growth := clampf(enemy.age / T.SPAWN_GRACE, 0.0, 1.0)
 			item.scale = T.ENEMY_SIZE[enemy.kind] / item.texture.get_size() * growth
-		item.modulate = Color(1.0, 0.32, 0.32) if enemy.telegraphing() else Color.WHITE
+		if hit_flash.has(enemy):
+			item.modulate = T.HIT_FLASH_TINT
+		elif enemy.telegraphing():
+			item.modulate = Color(1.0, 0.32, 0.32)
+		else:
+			item.modulate = Color.WHITE
 	sync_arena(sim)
 	sync_rim(sim)
 	sync_projectiles(sim)
+	var desired_core := core_texture(sim.core)
+	if core_sprite != null and core_sprite.texture != desired_core:
+		core_sprite.texture = desired_core
+		if desired_core != null:
+			core_sprite.scale = T.CORE_SIZE / desired_core.get_size()
 	top.position = sim.position - sim.heavy_direction() * (T.WOBBLE_VISUAL * sim.eccentricity)
 	top.rotation = sim.angle
 	top.scale = Vector2.ONE.lerp(T.TOPPLE_SQUASH, topple_progress)
@@ -176,79 +385,233 @@ func sync(sim: Sim, input: InputState, dt: float, topple_progress: float) -> voi
 	aura.visible = sim.rpm >= T.OVERDRIVE_RPM
 	ring.position = sim.position
 	ring.visible = sim.parry_active > 0.0 and sim.phase == T.Phase.PLAY
+	if ring.visible:
+		ring_spin = fposmod(ring_spin + T.PARRY_SPIN_RATE * dt, TAU)
+		ring.rotation = ring_spin
+		if ring.texture != null:
+			var pulse := 1.06 + 0.06 * sin(ring_spin * 2.0)
+			ring.scale = (T.PARRY_SIZE / ring.texture.get_size()) * pulse
 	var flash := aim_flash > 0.0
 	aim_flash = maxf(0.0, aim_flash - dt)
 	var direction := flashed_direction if flash else input.direction()
+	var pull := input.strength() if input.aiming() else 0.0
+	var step := lerpf(T.AIM_STEP_MIN, T.AIM_STEP_MAX, pull)
+	var chevron_mult := lerpf(T.AIM_SCALE_MIN, T.AIM_SCALE_MAX, pull)
+	var chevron_tint := Color("#ffe082") if pull >= T.AIM_GOLD_THRESHOLD else Color("#2ce8f5").lerp(
+		Color("#ffe082"), clampf((pull - 0.55) / 0.30, 0.0, 1.0))
 	for index in chevrons.size():
 		var item := chevrons[index]
 		item.visible = sim.phase == T.Phase.PLAY and (flash or input.aiming())
-		item.position = sim.position + direction * (T.AIM_START + index * T.AIM_STEP)
+		item.position = sim.position + direction * (T.AIM_START + index * (T.AIM_STEP if flash else step))
 		item.rotation = direction.angle() + PI / 2.0
-		item.modulate = Color(1.0, 0.18, 0.18) if flash else Color(1, 1, 1,
-			T.AIM_DIM if sim.launch_cd > 0.0 else 1.0)
+		if item.texture != null:
+			item.scale = (T.AIM_SIZE / item.texture.get_size()) * (1.0 if flash else chevron_mult)
+		if flash:
+			item.modulate = Color(1.0, 0.18, 0.18)
+		elif sim.launch_cd > 0.0:
+			item.modulate = Color(1.0, 1.0, 1.0, T.AIM_DIM)
+		else:
+			item.modulate = chevron_tint
+	if sim.phase != T.Phase.PLAY:
+		shake_px = 0.0
+		bowl.position = T.CENTER
+		dynamic.position = Vector2.ZERO
+	else:
+		shake_clock += dt
+		var offset := Vector2(sin(shake_clock * 53.0), cos(shake_clock * 41.0)) * shake_px
+		bowl.position = T.CENTER + offset
+		dynamic.position = offset
+		shake_px = maxf(0.0, shake_px - T.SHAKE_DECAY * dt)
+
+func step_pools(dt: float) -> void:
+	for slot in particle_pool:
+		if not slot.active:
+			continue
+		slot.elapsed = float(slot.elapsed) + dt
+		var node: Sprite2D = slot.node
+		if float(slot.elapsed) >= float(slot.duration):
+			slot.active = false
+			node.visible = false
+			continue
+		var ratio := clampf(float(slot.elapsed) / float(slot.duration), 0.0, 1.0)
+		node.position = Vector2(slot.start_pos) + Vector2(slot.vel) * float(slot.elapsed)
+		node.rotation = float(slot.start_rot) + float(slot.spin) * float(slot.elapsed)
+		node.scale = Vector2(slot.start_scale).lerp(Vector2(slot.end_scale), ratio)
+		var base_color: Color = slot.color
+		node.modulate = Color(base_color.r, base_color.g, base_color.b, base_color.a * (1.0 - ratio))
+	for slot in label_pool:
+		if not slot.active:
+			continue
+		slot.elapsed = float(slot.elapsed) + dt
+		var lbl: Label = slot.node
+		if float(slot.elapsed) >= float(slot.duration):
+			slot.active = false
+			lbl.visible = false
+			continue
+		var ratio := clampf(float(slot.elapsed) / float(slot.duration), 0.0, 1.0)
+		lbl.position = Vector2(slot.start_pos) + Vector2.UP * (float(slot.rise) * ratio)
+		var base_color: Color = slot.color
+		lbl.modulate = Color(base_color.r, base_color.g, base_color.b, base_color.a * (1.0 - ratio))
 
 func blocked_launch(direction: Vector2) -> void:
 	flashed_direction = direction
 	aim_flash = T.AIM_FLASH
 
 func spark(point: Vector2) -> void:
-	var item := sprite(effects, SPARK, 7, point)
-	item.rotation = randf() * TAU
-	item.scale *= randf_range(T.SPARK_MIN, T.SPARK_MAX)
-	fade(item, T.SPARK_TIME)
+	var burst_scale := randf_range(T.SPARK_MIN, T.SPARK_MAX)
+	emit_particle(SPARK, point, Vector2.ZERO, randf() * TAU, 0.0,
+		Vector2.ONE * burst_scale, Vector2.ONE * (burst_scale * 0.65), Color.WHITE, 0.14)
+	var base_angle := randf() * TAU
+	for index in 3:
+		var angle := base_angle + TAU * index / 3.0 + randf_range(-0.35, 0.35)
+		var speed := randf_range(240.0, 420.0)
+		var vel := Vector2.from_angle(angle) * speed
+		var tint := Color("#ffe082") if index % 2 == 0 else Color("#ff9e1b")
+		emit_particle(AIM, point, vel, angle + PI / 2.0, 0.0,
+			Vector2.ONE * 0.42, Vector2.ONE * 0.15, tint, 0.16)
 
 func shatter(kind: int, point: Vector2) -> void:
 	spark(point)
-	if kind != T.Enemy.POT:
-		return
 	var start := randf() * TAU
-	for index in T.SHARD_COUNT:
-		var item := sprite(effects, SHARD, 7, point)
-		item.rotation = start + TAU * index / T.SHARD_COUNT
-		item.scale *= T.SHARD_SCALE
-		var tween := fade(item, T.SHARD_TIME)
-		tween.parallel().tween_property(item, "position",
-			point + Vector2.from_angle(item.rotation) * T.SHARD_TRAVEL, T.SHARD_TIME)
+	match kind:
+		T.Enemy.POT:
+			add_shake(T.SHAKE_LAUNCH)
+			emit_shards(point, start, 6, 70.0, 115.0, 0.38, 9.0, 0.42, Color.WHITE, Color.WHITE)
+		T.Enemy.SKULL:
+			add_shake(T.SHAKE_LAUNCH)
+			var bone := Color(0.88, 0.98, 1.0)
+			emit_shards(point, start, 5, 65.0, 100.0, 0.32, 9.0, 0.38, bone, bone)
+		T.Enemy.SAW:
+			add_shake(T.SHAKE_HEAVY)
+			var crimson := Color(1.0, 0.42, 0.45)
+			emit_shards(point, start, 8, 110.0, 165.0, 0.42, 10.0, 0.48, crimson, Color("#ffe082"))
+			var nova_scale := Vector2.ONE * (56.0 * 2.0 / T.NOVA_ART_DIAMETER)
+			emit_particle(NOVA, point, Vector2.ZERO, 0.0, 0.0,
+				nova_scale * 0.65, nova_scale, Color(1.0, 0.52, 0.36), 0.20)
+		_:
+			add_shake(T.SHAKE_BOSS)
+			emit_shards(point, start, 14, 130.0, 220.0, 0.50, 9.5, 0.55,
+				Color("#ffe082"), Color(1.0, 0.42, 0.45))
+			var boss_nova := Vector2.ONE * (120.0 * 2.0 / T.NOVA_ART_DIAMETER)
+			emit_particle(NOVA, point, Vector2.ZERO, 0.0, 0.0,
+				boss_nova * 0.55, boss_nova, Color("#ffe082"), 0.30)
+			var parry_base := scale_for(PARRY, T.PARRY_SIZE)
+			emit_particle(PARRY, point, Vector2.ZERO, 0.0, 5.0,
+				parry_base, parry_base * 1.9, Color("#2ce8f5"), 0.30)
+
+func emit_shards(point: Vector2, start: float, count: int, min_travel: float, max_travel: float,
+		duration: float, max_spin: float, base_scale: float, primary: Color, secondary: Color) -> void:
+	for index in count:
+		var angle := start + TAU * index / count + randf_range(-0.18, 0.18)
+		var travel := randf_range(min_travel, max_travel)
+		var vel := Vector2.from_angle(angle) * (travel / duration)
+		var spin := (1.0 if index % 2 == 0 else -1.0) * max_spin
+		var tint := primary if index % 2 == 0 else secondary
+		emit_particle(SHARD, point, vel, angle, spin,
+			Vector2.ONE * base_scale, Vector2.ONE * (base_scale * 0.55), tint, duration)
+
+func on_launched(point: Vector2, direction: Vector2, _strength: float) -> void:
+	add_shake(T.SHAKE_LAUNCH)
+	var base := scale_for(AIM, T.AIM_SIZE)
+	for index in 3:
+		var ghost_pos := point - direction * (20.0 + index * 24.0)
+		var ghost_scale := base * (1.05 - index * 0.16)
+		emit_particle(AIM, ghost_pos, -direction * 85.0, direction.angle() + PI / 2.0, 0.0,
+			ghost_scale, ghost_scale * 0.55, Color(0.62, 0.96, 1.0, 0.85), 0.16, true, Vector2.ZERO, 2)
+
+func on_launch_refunded(point: Vector2) -> void:
+	var base := scale_for(PARRY, T.PARRY_SIZE)
+	emit_particle(PARRY, point, Vector2.ZERO, 0.0, 8.0,
+		base * 0.58, base * 0.95, Color("#ffe082"), 0.16)
 
 func zap(from: Vector2, to: Vector2) -> void:
-	var item := sprite(effects, LIGHTNING, 7, (from + to) / 2.0)
-	item.rotation = (to - from).angle()
-	item.scale.x = from.distance_to(to) / T.LIGHTNING_SPAN
-	fade(item, T.LIGHTNING_TIME)
+	var span_scale := Vector2(from.distance_to(to) / T.LIGHTNING_SPAN, 1.0)
+	emit_particle(LIGHTNING, (from + to) / 2.0, Vector2.ZERO, (to - from).angle(), 0.0,
+		span_scale, span_scale, Color.WHITE, T.LIGHTNING_TIME)
+
+func on_parry_landed(point: Vector2, gain: int, boss: bool) -> void:
+	add_shake(T.SHAKE_BOSS if boss else T.SHAKE_PARRY)
+	var base_ring := scale_for(PARRY, T.PARRY_SIZE)
+	emit_particle(PARRY, point, Vector2.ZERO, 0.0, 6.0,
+		base_ring, base_ring * T.PARRY_RING_SUCCESS_SCALE, Color("#2ce8f5"), T.PARRY_BURST_TIME)
+	var nova_scale := Vector2.ONE * (T.PARRY_NOVA_RADIUS * 2.0 / T.NOVA_ART_DIAMETER)
+	emit_particle(NOVA, point, Vector2.ZERO, 0.0, 0.0,
+		nova_scale * 0.55, nova_scale, Color("#2ce8f5"), T.PARRY_BURST_TIME)
+	var start := randf() * TAU
+	for index in 6:
+		var angle := start + TAU * index / 6.0
+		var speed := randf_range(280.0, 440.0)
+		var tint := Color("#2ce8f5") if index % 2 == 0 else Color("#ffe082")
+		emit_particle(AIM, point, Vector2.from_angle(angle) * speed, angle + PI / 2.0, 0.0,
+			Vector2.ONE * 0.46, Vector2.ONE * 0.16, tint, 0.18)
+	var text := ("BOSS PARRY! +%d" if boss else "PARRY! +%d") % gain
+	var color := Color("#ffe082") if boss else Color("#2ce8f5")
+	floating_label(point + Vector2(-72, -32), text, color, 25 if boss else 23)
 
 func parry_effect(result: StringName, point: Vector2) -> void:
-	if result == &"cooldown":
+	if result != &"whiff":
 		return
-	var burst := result == &"success"
-	var item := sprite(effects, PARRY, 7, point, T.PARRY_SIZE)
-	if burst:
-		item.scale *= T.PARRY_BURST_SCALE
-	else:
-		item.modulate = Color(0.56, 0.56, 0.56)
-	fade(item, T.PARRY_BURST_TIME if burst else T.PARRY_FIZZLE_TIME)
+	var base_ring := scale_for(PARRY, T.PARRY_SIZE)
+	emit_particle(PARRY, point, Vector2.ZERO, 0.0, -4.0,
+		base_ring, base_ring * T.PARRY_WHIFF_END_SCALE, Color(0.75, 0.42, 0.45), T.PARRY_FIZZLE_TIME)
+	floating_label(point + Vector2(-42, -18), "-200 RPM", Color(0.86, 0.48, 0.50), 18)
 
-func popup(point: Vector2, amount: float, overdrive: bool) -> void:
-	floating_label(point, "%d" % roundi(amount), Color("#ffe082") if overdrive else Color.WHITE)
+func on_enemy_damaged(enemy: Enemy, point: Vector2, amount: float, overdrive: bool, status_tick: bool) -> void:
+	if not status_tick and enemy != null:
+		hit_flash[enemy] = T.HIT_FLASH_TIME
+		if popup_coalesce.has(enemy):
+			var entry: Dictionary = popup_coalesce[enemy]
+			var slot_idx: int = entry.slot
+			if float(entry.timer) > 0.0 and slot_idx >= 0 and slot_idx < label_pool.size():
+				var slot: Dictionary = label_pool[slot_idx]
+				if slot.active and int(slot.gen) == int(entry.gen):
+					entry.amount = float(entry.amount) + amount
+					var lbl: Label = slot.node
+					lbl.text = "%d" % roundi(float(entry.amount))
+					if overdrive:
+						var gold := Color("#ffe082")
+						slot.color = gold
+						lbl.add_theme_color_override("font_color", gold)
+					return
+		var color := Color("#ffe082") if overdrive else Color.WHITE
+		var allocated := floating_label(point, "%d" % roundi(amount), color, 24)
+		if allocated.x >= 0:
+			popup_coalesce[enemy] = {
+				"slot": allocated.x, "gen": allocated.y,
+				"amount": amount, "timer": T.POPUP_COALESCE_TIME,
+			}
+		return
+	floating_label(point, "%d" % roundi(amount), Color("#ffe082") if overdrive else Color.WHITE, 24)
 
-func floating_label(point: Vector2, message: String, color: Color) -> void:
-	var label := Label.new()
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.z_index = 9
-	label.text = message
-	label.position = point
-	label.add_theme_font_size_override("font_size", 24)
-	label.add_theme_color_override("font_color", color)
-	label.add_theme_color_override("font_outline_color", Color.BLACK)
-	label.add_theme_constant_override("outline_size", 5)
-	effects.add_child(label)
-	var tween := fade(label, T.POPUP_TIME)
-	tween.parallel().tween_property(label, "position", point + Vector2.UP * T.POPUP_RISE, T.POPUP_TIME)
-
-func fade(item: CanvasItem, duration: float) -> Tween:
-	var tween := item.create_tween()
-	tween.tween_property(item, "modulate:a", 0.0, duration)
-	tween.tween_callback(item.queue_free)
-	return tween
+func floating_label(point: Vector2, message: String, color: Color, font_size := 24) -> Vector2i:
+	if label_pool.is_empty():
+		return Vector2i(-1, 0)
+	var chosen := -1
+	for step in label_pool.size():
+		var idx := (label_cursor + 1 + step) % label_pool.size()
+		if not label_pool[idx].active:
+			chosen = idx
+			break
+	if chosen < 0:
+		chosen = (label_cursor + 1) % label_pool.size()
+	label_cursor = chosen
+	label_gen += 1
+	var slot: Dictionary = label_pool[chosen]
+	var lbl: Label = slot.node
+	lbl.text = message
+	lbl.position = point
+	lbl.modulate = color
+	lbl.add_theme_font_size_override("font_size", font_size)
+	lbl.add_theme_color_override("font_color", color)
+	lbl.visible = true
+	slot.active = true
+	slot.gen = label_gen
+	slot.elapsed = 0.0
+	slot.duration = T.POPUP_TIME
+	slot.start_pos = point
+	slot.rise = T.POPUP_RISE
+	slot.color = color
+	return Vector2i(chosen, label_gen)
 
 func sync_rim(sim: Sim) -> void:
 	for slot in T.SOCKETS:
@@ -257,7 +620,8 @@ func sync_rim(sim: Sim) -> void:
 		var item := weapon_sprites[slot]
 		item.visible = kind != Sim.NO_WEAPON
 		if item.visible:
-			item.texture = texture(WEAPONS[kind])
+			var wtex := texture(WEAPONS[kind])
+			item.texture = wtex
 			item.scale = Vector2.ONE * (T.WEAPON_TIER2_SCALE if fused else T.WEAPON_SCALE)
 			item.modulate = T.WEAPON_TIER2_TINT if fused else Color.WHITE
 		collars[slot].visible = fused
@@ -284,19 +648,13 @@ func sync_projectiles(sim: Sim) -> void:
 		item.rotation = shot.angle
 
 func nova_effect(point: Vector2, radius: float, tint: Color) -> void:
-	var item := sprite(effects, NOVA, 7, point)
-	item.scale = Vector2.ONE * radius * 2.0 / T.NOVA_ART_DIAMETER
-	item.modulate = tint
-	fade(item, T.PARRY_BURST_TIME)
+	var end_scale := Vector2.ONE * radius * 2.0 / T.NOVA_ART_DIAMETER
+	emit_particle(NOVA, point, Vector2.ZERO, 0.0, 0.0, end_scale * 0.72, end_scale, tint, T.PARRY_BURST_TIME)
 
 func flame_effect(point: Vector2, direction: Vector2, tint: Color) -> void:
-	var item := sprite(effects, FLAME, 7, point)
-	item.centered = false
-	item.offset = T.FLAME_ORIGIN
-	item.rotation = direction.angle() + PI / 2.0
-	item.scale = Vector2.ONE * T.FLAME_SCALE
-	item.modulate = tint
-	fade(item, T.SPARK_TIME)
+	var base := Vector2.ONE * T.FLAME_SCALE
+	emit_particle(FLAME, point, Vector2.ZERO, direction.angle() + PI / 2.0, 0.0,
+		base, base * 0.85, tint, T.SPARK_TIME, false, T.FLAME_ORIGIN)
 
 func sync_arena(sim: Sim) -> void:
 	if rendered_bowl != sim.wave:
@@ -341,7 +699,7 @@ func sync_arena(sim: Sim) -> void:
 				saw_ring.scale *= clampf(boss.age / T.SPAWN_GRACE, 0.0, 1.0)
 				if not boss.ring_armed():
 					saw_ring.scale *= 0.55
-		elif boss.kind == T.Enemy.GEMINI and not boss.telegraphing():
+		elif boss.kind == T.Enemy.GEMINI and not boss.telegraphing() and not hit_flash.has(boss):
 			enemy_sprites[boss].modulate = Color(1.0, 0.72, 1.0) if boss.twin_side > 0.0 else Color(0.72, 1.0, 1.0)
 	if sim.tether_live() and not bosses[0].spawning() and not bosses[1].spawning():
 		var first := bosses[0].position

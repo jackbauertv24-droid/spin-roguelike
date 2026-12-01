@@ -5,7 +5,7 @@ import vm from "node:vm";
 const scriptUrl = new URL("../scripts/result_share.js", import.meta.url);
 const scriptSource = fs.readFileSync(scriptUrl, "utf8");
 
-function makeDom({ href = "https://example.test/play/?ref=t25&qa_bowl=2&qa_phase=boss&qa_god=1#arena", clipboard, asyncCloseEvent = true } = {}) {
+function makeDom({ href = "https://example.test/play/?ref=t25&qa_bowl=2&qa_phase=boss&qa_god=1#arena", clipboard, localStorage, asyncCloseEvent = true } = {}) {
   const dialogs = [];
   let canvasFocused = 0;
   const pendingTimers = [];
@@ -91,7 +91,7 @@ function makeDom({ href = "https://example.test/play/?ref=t25&qa_bowl=2&qa_phase
   };
 
   const navigator = { clipboard };
-  const window = { location: { href } };
+  const window = { location: { href }, localStorage };
   const context = vm.createContext({
     window,
     document,
@@ -245,6 +245,63 @@ function makeDom({ href = "https://example.test/play/?ref=t25&qa_bowl=2&qa_phase
     [6, "Select Copy to keep the challenge link."],
     [6, "Sharing unavailable. Use Save PNG."]
   ]);
+}
+
+// 6. Non-Brass core sets core=<slug>, Brass deletes stale core, and all qa_* params are stripped.
+{
+  let copied = null;
+  const events = [];
+  const env = makeDom({
+    href: "https://example.test/play/?ref=m5&core=surge&qa_fps=1&qa_unlock=1&qa_hints=1&qa_core=glass#arena",
+    clipboard: {
+      writeText(text) {
+        copied = text;
+        return Promise.resolve();
+      }
+    }
+  });
+  env.api.reset(7);
+  env.api.copy("20261201", "glass", (run, msg) => events.push([run, msg]), 7);
+  await Promise.resolve();
+  assert.equal(copied, "https://example.test/play/?ref=m5&core=glass&seed=20261201#arena");
+  env.api.copy("20261201", "brass", (run, msg) => events.push([run, msg]), 7);
+  await Promise.resolve();
+  assert.equal(copied, "https://example.test/play/?ref=m5&seed=20261201#arena");
+  assert.deepEqual(events, [
+    [7, "Link copied!"],
+    [7, "Link copied!"]
+  ]);
+}
+
+// 7. localStorage meta read/write works and handles blocked storage safely without throwing.
+{
+  const store = new Map();
+  const okEnv = makeDom({
+    localStorage: {
+      getItem(k) {
+        return store.get(k) ?? null;
+      },
+      setItem(k, v) {
+        store.set(k, v);
+      }
+    }
+  });
+  assert.equal(okEnv.api.readMeta(), "");
+  assert.equal(okEnv.api.writeMeta('{"version":1,"unlocked":[0,1],"selected":1,"hints_done":true}'), true);
+  assert.equal(okEnv.api.readMeta(), '{"version":1,"unlocked":[0,1],"selected":1,"hints_done":true}');
+
+  const blockedEnv = makeDom({
+    localStorage: {
+      getItem() {
+        throw new Error("SecurityError");
+      },
+      setItem() {
+        throw new Error("QuotaExceededError");
+      }
+    }
+  });
+  assert.equal(blockedEnv.api.readMeta(), "");
+  assert.equal(blockedEnv.api.writeMeta("{}"), false);
 }
 
 console.log("result_share_test: ok");

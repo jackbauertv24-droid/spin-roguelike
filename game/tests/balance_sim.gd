@@ -23,6 +23,19 @@ static func run() -> Array[Dictionary]:
 				row.overdrive, row.kills, row.fusion, row.alloy, row.boss_one, row.bosses, row.fight_times])
 	return rows
 
+static func run_core(core_id: int, policies := ["idle", "skilled"]) -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	var core_name: String = T.CORE_SHORT_NAMES[core_id]
+	for seed in SEEDS:
+		for bot in policies:
+			var row := finish(Sim.new(seed, core_id), bot)
+			rows.append(row)
+			print("%s | %d | %s | %s | %.2f | %d | %.2f | %d | %d | %d | %s | %d" % [
+				core_name, seed, bot, "yes" if row.survived else "no", row.elapsed,
+				roundi(row.peak), row.overdrive, row.kills, row.fusion, row.alloy,
+				row.boss_one, row.bosses])
+	return rows
+
 static func finish(sim: Sim, bot: String) -> Dictionary:
 	var overdrive_ticks := 0
 	var launches := 0
@@ -55,7 +68,7 @@ static func finish(sim: Sim, bot: String) -> Dictionary:
 		if sim.rpm >= T.OVERDRIVE_RPM:
 			overdrive_ticks += sim.ticks - previous_tick
 	return {
-		"bot": bot, "survived": sim.won, "elapsed": sim.sim_time,
+		"core": sim.core, "bot": bot, "survived": sim.won, "elapsed": sim.sim_time,
 		"boss_one": boss_one, "bosses": sim.bosses_slain, "fight_times": fight_times,
 		"peak": sim.peak, "overdrive": overdrive_ticks * DT, "kills": sim.kills,
 		"launches": launches, "fusion": sim.socket_tier.count(2),
@@ -122,7 +135,7 @@ static func drive_skilled(sim: Sim) -> bool:
 	var closest_saw: Enemy
 	var kill_direction := Vector2.ZERO
 	var best := INF
-	var launch_speed := Sim.launch_speed(sim.rpm, 1.0)
+	var launch_speed := Sim.launch_speed(sim.rpm, 1.0, sim.core)
 	var dynamo := sim.weapons.find(T.Weapon.DYNAMO)
 	if dynamo >= 0:
 		launch_speed *= 1.0 + float(T.DYNAMO_LAUNCH[sim.socket_tier[dynamo] - 1])
@@ -150,14 +163,14 @@ static func drive_skilled(sim: Sim) -> bool:
 			if sim.parry_cd <= 0.0:
 				var relative := sim.velocity - enemy.velocity
 				var eta := clampf(offset.dot(relative) / maxf(1.0, relative.length_squared()), 0.0, 0.20)
-				var lethal := Sim.body_damage(sim.rpm, relative.length()) * (1.0 + (enemy.vulnerability if enemy.corrosion > 0.0 else 0.0)) >= enemy.hp and enemy.body_cd <= eta
+				var lethal := Sim.body_damage(sim.rpm, relative.length(), sim.core) * (1.0 + (enemy.vulnerability if enemy.corrosion > 0.0 else 0.0)) >= enemy.hp and enemy.body_cd <= eta
 				if incoming_lunge(sim, enemy) or (not lethal and (offset - relative * eta).length() < reach + 3.0):
 					sim.tap()
 		if not ready or distance >= best:
 			continue
 		var travel := maxf(0.0, distance - reach)
 		var impact_speed := maxf(0.0, launch_speed - drag * travel)
-		var estimated := Sim.body_damage(sim.rpm, (direction * impact_speed - enemy.velocity).length())
+		var estimated := Sim.body_damage(sim.rpm, (direction * impact_speed - enemy.velocity).length(), sim.core)
 		estimated *= 1.0 + (enemy.vulnerability if enemy.corrosion > 0.0 else 0.0)
 		if impact_speed > 0.0 and estimated >= enemy.hp and enemy.body_cd <= travel / launch_speed + DT:
 			if clear_runway(sim, enemy, direction, travel, launch_speed):

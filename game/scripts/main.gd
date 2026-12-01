@@ -12,6 +12,14 @@ const COPY_FALLBACK_STATUS := "Select Copy to keep the challenge link."
 var sim: Sim
 var run_day := ""
 var run_serial := 0
+var query_override := ""
+var meta := RunSeed.default_meta()
+var equipped_core := T.Core.BRASS
+var core_chosen_in_session := false
+var had_url_core := false
+var qa_options := {}
+var newly_unlocked_cores: Array[int] = []
+var end_evaluated := false
 var card_bytes := PackedByteArray()
 var card_requested := false
 var browser_actions: JavaScriptObject
@@ -38,7 +46,46 @@ func _ready() -> void:
 		JavaScriptBridge.eval(FileAccess.get_file_as_string("res://scripts/result_share.js"), true)
 		browser_actions = JavaScriptBridge.get_interface("deadspinResultShare")
 		browser_finish = JavaScriptBridge.create_callback(on_browser_finish)
+	load_meta()
+	equipped_core = int(meta.selected)
 	restart()
+
+func load_meta() -> void:
+	if DisplayServer.get_name() == "headless":
+		meta = RunSeed.default_meta()
+		return
+	if OS.has_feature("web"):
+		var raw := str(browser_actions.readMeta()) if browser_actions != null else ""
+		meta = RunSeed.parse_meta(raw)
+	elif FileAccess.file_exists(RunSeed.META_FILE):
+		meta = RunSeed.parse_meta(FileAccess.get_file_as_string(RunSeed.META_FILE))
+	else:
+		meta = RunSeed.default_meta()
+
+func save_meta() -> void:
+	if DisplayServer.get_name() == "headless" or (sim != null and sim.qa_run):
+		return
+	var serialized := RunSeed.serialize_meta(meta)
+	if OS.has_feature("web"):
+		if browser_actions != null:
+			browser_actions.writeMeta(serialized)
+	else:
+		var file := FileAccess.open(RunSeed.META_FILE, FileAccess.WRITE)
+		if file != null:
+			file.store_string(serialized)
+
+func current_query() -> String:
+	if not query_override.is_empty():
+		return query_override
+	if OS.has_feature("web"):
+		var window := JavaScriptBridge.get_interface("window")
+		return str(window.location.search)
+	return ""
+
+func effective_unlocked() -> Array:
+	if bool(qa_options.get("unlock", false)):
+		return [T.Core.BRASS, T.Core.GLASS, T.Core.BASTION, T.Core.SURGE]
+	return meta.unlocked
 
 func restart() -> void:
 	restore_input_mode()
@@ -47,16 +94,32 @@ func restart() -> void:
 		browser_actions.reset(run_serial)
 	card_bytes.clear()
 	card_requested = false
+	newly_unlocked_cores.clear()
+	end_evaluated = false
 	run_day = RunSeed.utc_day(int(Time.get_unix_time_from_system()))
-	var query := ""
-	if OS.has_feature("web"):
-		var window := JavaScriptBridge.get_interface("window")
-		query = str(window.location.search)
-	sim = Sim.new(RunSeed.resolve(query, run_day))
-	sim.apply_qa(RunSeed.parse_qa(query))
+	var query := current_query()
+	qa_options = RunSeed.parse_qa(query)
+	var url_core := RunSeed.parse_core(query, RunSeed.NO_CORE)
+	had_url_core = url_core != RunSeed.NO_CORE
+	if not core_chosen_in_session:
+		if int(qa_options.core) != RunSeed.NO_CORE:
+			equipped_core = int(qa_options.core)
+		elif url_core != RunSeed.NO_CORE:
+			equipped_core = url_core
+		else:
+			equipped_core = int(meta.selected)
+	sim = Sim.new(RunSeed.resolve(query, run_day), equipped_core)
+	sim.apply_qa(qa_options)
+	if core_chosen_in_session:
+		sim.set_core(equipped_core)
 	art.reset(sim)
-	hud.reset()
+	var hints_flag := int(qa_options.get("hints", -1))
+	var completed_hints := false if hints_flag == 1 else (true if hints_flag == 0 else bool(meta.hints_done))
+	hud.reset(completed_hints, hints_flag == 0)
+	hud.set_fps_enabled(bool(qa_options.get("fps", false)))
 	sim.parry_feedback.connect(hud.parry_feedback)
+	sim.launch_refunded.connect(hud.on_launch_refunded)
+	sim.player_hit.connect(hud.on_player_hit)
 	topple = 0.0
 	end_guard = 0.0
 	gesture.reset()
@@ -82,8 +145,18 @@ func _process(delta: float) -> void:
 
 func refresh(delta: float) -> void:
 	var squash := smoothstep(0.0, T.TOPPLE_TIME, topple)
+	if sim.phase == T.Phase.END and not end_evaluated:
+		end_evaluated = true
+		if not sim.qa_run:
+			newly_unlocked_cores = RunSeed.evaluate_unlocks(
+				meta, sim.peak, sim.kills, sim.bosses_slain, sim.parries, sim.active_alloy_count())
+			if not newly_unlocked_cores.is_empty():
+				save_meta()
+	var end_was_hidden := not hud.end_screen.visible
 	art.sync(sim, gesture, delta, squash)
 	hud.sync(sim, delta, end_guard, art)
+	if sim.phase == T.Phase.END and end_was_hidden and hud.end_screen.visible:
+		hud.update_end_cores(effective_unlocked(), equipped_core, newly_unlocked_cores, art, -1)
 	if sim.phase == T.Phase.END and not card_requested:
 		card_requested = true
 		if not sim.qa_run:
@@ -92,6 +165,25 @@ func refresh(delta: float) -> void:
 				Input.use_accumulated_input = false
 				direct_end_input = true
 			prepare_card(run_serial)
+
+func complete_onboarding_hints() -> void:
+	hud.complete_hints()
+	var hints_flag := int(qa_options.get("hints", -1))
+	if not sim.qa_run and hints_flag == -1 and not bool(meta.hints_done):
+		meta["hints_done"] = true
+		save_meta()
+
+func select_end_core(core_id: int) -> void:
+	var unlocked_list := effective_unlocked()
+	if unlocked_list.has(core_id):
+		equipped_core = core_id
+		core_chosen_in_session = true
+		if not sim.qa_run and not had_url_core:
+			meta["selected"] = core_id
+			save_meta()
+		hud.update_end_cores(unlocked_list, equipped_core, newly_unlocked_cores, art, -1)
+	else:
+		hud.update_end_cores(unlocked_list, equipped_core, newly_unlocked_cores, art, core_id)
 
 func _exit_tree() -> void:
 	restore_input_mode()
@@ -118,6 +210,9 @@ func on_browser_finish(args: Array) -> void:
 		hud.share_status.text = status
 
 func end_action(target: int) -> void:
+	if target >= Hud.CORE_TARGET and target < Hud.CORE_TARGET + T.CORE_SLUGS.size():
+		select_end_core(target - Hud.CORE_TARGET)
+		return
 	var filename := "deadspin-%d.png" % sim.run_seed
 	match target:
 		Hud.RESTART:
@@ -146,7 +241,7 @@ func end_action(target: int) -> void:
 			if browser_actions == null:
 				hud.share_status.text = "Could not open the challenge link."
 				return
-			browser_actions.copy(str(sim.run_seed), browser_finish, run_serial)
+			browser_actions.copy(str(sim.run_seed), T.CORE_SLUGS[sim.core], browser_finish, run_serial)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventScreenDrag:
@@ -189,5 +284,6 @@ func handle_touch(event: InputEventScreenTouch) -> void:
 			sim.select_socket(modal_target - Hud.SOCKET_TARGET)
 		else:
 			sim.pick(sim.draft_hand[modal_target])
+			complete_onboarding_hints()
 	elif sim.phase == T.Phase.END:
 		end_action(modal_target)

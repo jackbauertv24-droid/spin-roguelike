@@ -17,10 +17,18 @@ signal fusion(point: Vector2)
 signal alloy_forged(alloy: int)
 signal nova(point: Vector2, radius: float, tint: Color)
 signal flame(point: Vector2, direction: Vector2, tint: Color)
+signal launched(point: Vector2, direction: Vector2, strength: float)
+signal launch_refunded(point: Vector2)
+signal player_hit(point: Vector2, loss: float)
+signal enemy_damaged(enemy: Enemy, point: Vector2, amount: float, overdrive: bool, status_tick: bool)
+signal parry_landed(point: Vector2, gain: int, boss: bool)
+signal ricochet(point: Vector2)
+signal heavy_blast()
 
 var rng := RandomNumberGenerator.new()
 var spawn_rng := RandomNumberGenerator.new()
 var run_seed: int
+var core := T.Core.BRASS
 var qa_run := false
 var qa_god := false
 var enemies: Array[Enemy] = []
@@ -73,9 +81,13 @@ var recent_time := -INF
 var pot_events := 0
 var next_pot_tick: int
 var next_saw_tick: int
+var launches := 0
+var unparried_hits := 0
+var saw_spawned := false
 
-func _init(seed_value: int) -> void:
+func _init(seed_value: int, core_id := T.Core.BRASS) -> void:
 	run_seed = seed_value
+	set_core(core_id)
 	rng.seed = run_seed
 	spawn_rng.seed = run_seed ^ 0x9e3779b9
 	weapons.resize(T.SOCKETS.size())
@@ -106,26 +118,55 @@ func start_bowl() -> void:
 		pot.age = T.SPAWN_GRACE
 		enemies.append(pot)
 
-static func launch_speed(spin: float, strength: float) -> float:
-	return lerpf(T.LAUNCH_MIN, T.LAUNCH_MAX, strength) * (T.SPEED_BASE + T.SPEED_RPM * spin / T.MAX_RPM)
+static func launch_speed(spin: float, strength: float, core_id := T.Core.BRASS) -> float:
+	return lerpf(T.LAUNCH_MIN, T.LAUNCH_MAX, strength) * (
+		T.SPEED_BASE + T.SPEED_RPM * spin / T.MAX_RPM) * float(T.CORE_LAUNCH_SPEED[core_id])
 
-static func body_damage(spin: float, speed: float) -> float:
+static func body_damage(spin: float, speed: float, core_id := T.Core.BRASS) -> float:
 	return roundf((T.BODY_BASE + T.BODY_RPM * spin) * clampf(
-		speed / T.BODY_SPEED, T.BODY_MULT_MIN, T.BODY_MULT_MAX))
+		speed / T.BODY_SPEED, T.BODY_MULT_MIN, T.BODY_MULT_MAX) * float(T.CORE_SLAM_DMG[core_id]))
 
 static func drain_rate(wave_index: int, spin: float) -> float:
 	return float(T.DRAIN[wave_index]) + (T.OVERDRIVE_DRAIN if spin > T.OVERDRIVE_RPM else 0.0)
 
+func set_core(core_id: int) -> void:
+	core = clampi(core_id, 0, T.CORE_SLUGS.size() - 1)
+
+func max_launch_cd() -> float:
+	return float(T.CORE_LAUNCH_CD[core])
+
+func active_reward_window() -> float:
+	return float(T.CORE_REWARD_WINDOW[core])
+
+func parry_window() -> float:
+	return float(T.CORE_PARRY_WINDOW[core])
+
+func core_gain_mult() -> float:
+	return float(T.CORE_RPM_GAIN[core])
+
+func core_loss_mult() -> float:
+	return float(T.CORE_RPM_LOSS[core])
+
+func core_drain_mult() -> float:
+	return float(T.CORE_DRAIN[core])
+
+func active_alloy_count() -> int:
+	return alloy_strength.size() - alloy_strength.count(0.0)
+
 func apply_qa(options: Dictionary) -> void:
-	qa_god = options.god
-	var bowl: int = options.bowl
-	qa_run = qa_god or bowl > 0
+	qa_god = bool(options.get("god", false))
+	var bowl := int(options.get("bowl", 0))
+	var qa_core := int(options.get("core", -1))
+	var qa_unlock := bool(options.get("unlock", false))
+	if qa_core >= 0:
+		set_core(qa_core)
+	qa_run = qa_god or bowl > 0 or qa_core >= 0 or qa_unlock
 	if bowl == 0:
 		return
 	wave = bowl - 1
 	enemies.clear()
 	start_bowl()
-	if options.boss:
+	if bool(options.get("boss", false)):
 		stage_ticks = T.WAVE_TIME * T.HZ
 		start_boss()
 
@@ -142,9 +183,11 @@ func launch(direction: Vector2, strength: float) -> bool:
 		return false
 	var dynamo := weapons.find(T.Weapon.DYNAMO)
 	var boost := float(T.DYNAMO_LAUNCH[socket_tier[dynamo] - 1]) if dynamo >= 0 else 0.0
-	velocity = direction * launch_speed(rpm, strength) * (1.0 + boost)
-	launch_cd = T.LAUNCH_COOLDOWN
-	weapon_reward_time = T.ACTIVE_WEAPON_REWARD_WINDOW
+	velocity = direction * launch_speed(rpm, strength, core) * (1.0 + boost)
+	launch_cd = max_launch_cd()
+	weapon_reward_time = active_reward_window()
+	launches += 1
+	launched.emit(position, direction, strength)
 	if dynamo >= 0:
 		var point := position - direction * T.DYNAMO_OFFSET
 		var radius := T.DYNAMO_RADIUS * range_mult(dynamo)
@@ -162,7 +205,7 @@ func tap() -> void:
 		parry(recent_enemy, recent_normal, recent_loss, recent_tether, recent_ring)
 		resolve_boss_clear()
 	else:
-		parry_active = T.PARRY_WINDOW
+		parry_active = parry_window()
 		parry_cd = T.PARRY_COOLDOWN
 
 func parry(enemy: Enemy, normal: Vector2, refund := 0.0, beam := false, ring_hit := false) -> void:
@@ -174,13 +217,15 @@ func parry(enemy: Enemy, normal: Vector2, refund := 0.0, beam := false, ring_hit
 	parry_cd = T.PARRY_SUCCESS_COOLDOWN
 	hitstop = T.BOSS_HIT_STOP if boss else T.HIT_STOP
 	if boss:
-		weapon_reward_time = T.ACTIVE_WEAPON_REWARD_WINDOW
+		weapon_reward_time = active_reward_window()
 	parries += 1
 	var dynamo := weapons.find(T.Weapon.DYNAMO)
 	var bonus := float(T.DYNAMO_PARRY[socket_tier[dynamo] - 1]) if dynamo >= 0 else 0.0
-	change_rpm(refund + (T.BOSS_PARRY_GAIN if boss else T.PARRY_GAIN) + bonus)
+	var parry_gain := ((T.BOSS_PARRY_GAIN if boss else T.PARRY_GAIN) + bonus) * core_gain_mult()
+	change_rpm(refund + parry_gain)
 	velocity = -normal * maxf(velocity.length() * T.PARRY_RECOIL, T.BOSS_MIN_RECOIL if boss else T.PARRY_MIN_RECOIL)
-	var damage := roundf((T.PARRY_BASE + T.PARRY_RPM * rpm) * (T.BOSS_PARRY_DAMAGE_MULT if boss else 1.0))
+	var damage := roundf((T.PARRY_BASE + T.PARRY_RPM * rpm) * (
+		T.BOSS_PARRY_DAMAGE_MULT if boss else 1.0) * float(T.CORE_PARRY_DMG[core]))
 	if beam:
 		tether_down = T.TETHER_BREAK_TIME
 		boss_popup.emit("TETHER SEVERED!", position)
@@ -193,6 +238,7 @@ func parry(enemy: Enemy, normal: Vector2, refund := 0.0, beam := false, ring_hit
 		enemy.velocity = normal * T.PARRY_KICK * knockback(enemy)
 		hurt(enemy, damage)
 	solar_shockwave(true)
+	parry_landed.emit(position, roundi(parry_gain), boss)
 	parry_feedback.emit(&"success", position)
 
 func frame(delta: float) -> void:
@@ -232,7 +278,8 @@ func frame(delta: float) -> void:
 		if hitstop > 0.0:
 			break
 	if hitstop <= 0.0:
-		change_rpm(-drain_rate(wave, rpm) * drain_multiplier() * (T.BOSS_DRAIN_MULT if boss_active else 1.0) * delta)
+		change_rpm(-drain_rate(wave, rpm) * drain_multiplier() * core_drain_mult() * (
+			T.BOSS_DRAIN_MULT if boss_active else 1.0) * delta)
 	if phase != T.Phase.PLAY:
 		return
 	if boss_active:
@@ -286,7 +333,9 @@ func step(dt: float) -> void:
 	position = player_wall[0]
 	velocity = player_wall[1]
 	if player_wall[2] > T.WALL_SPARK_SPEED:
-		impact.emit(position + T.CENTER.direction_to(position) * T.PLAYER_RADIUS)
+		var wall_point := position + T.CENTER.direction_to(position) * T.PLAYER_RADIUS
+		impact.emit(wall_point)
+		ricochet.emit(wall_point)
 	for enemy in enemies:
 		var wall := bounce(enemy.position, enemy.velocity, enemy.radius, T.ENEMY_WALL)
 		enemy.position = wall[0]
@@ -311,7 +360,10 @@ func clash(enemy: Enemy) -> void:
 		return
 	if enemy.body_cd == 0.0 and not enemy.ring_armed():
 		enemy.body_cd = T.BOSS_BODY_COOLDOWN if enemy.is_boss() else T.BODY_COOLDOWN
-		if hurt(enemy, body_damage(rpm, velocity.distance_to(enemy.velocity))):
+		var killed := hurt(enemy, body_damage(rpm, velocity.distance_to(enemy.velocity), core))
+		if enemy.is_boss() or (killed and enemy.kind == T.Enemy.SAW):
+			hitstop = maxf(hitstop, T.HEAVY_SLAM_HIT_STOP)
+		if killed:
 			velocity *= T.SHATTER_SPEED
 			return
 	else:
@@ -319,7 +371,7 @@ func clash(enemy: Enemy) -> void:
 	velocity = clash_kick(velocity, -normal, T.RING_KICK if enemy.ring_armed() else T.CLASH_PLAYER_KICK)
 	enemy.velocity = enemy.velocity.lerp(clash_kick(enemy.velocity, normal, T.CLASH_ENEMY_KICK), knockback(enemy))
 	if contact_iframe == 0.0:
-		var loss: float = T.ENEMY_CONTACT[wave][enemy.kind] if enemy.kind < T.Enemy.SKULL else T.SPECIAL_CONTACT[enemy.kind - T.Enemy.SKULL]
+		var loss: float = (T.ENEMY_CONTACT[wave][enemy.kind] if enemy.kind < T.Enemy.SKULL else T.SPECIAL_CONTACT[enemy.kind - T.Enemy.SKULL]) * core_loss_mult()
 		record_hit(enemy, normal, loss, T.CONTACT_IFRAME)
 
 static func clash_kick(motion: Vector2, outward: Vector2, minimum: float) -> Vector2:
@@ -340,18 +392,25 @@ func hurt(enemy: Enemy, damage: float, weapon := NO_WEAPON, full_reward := false
 	if status_tick:
 		enemy.status_damage += damage
 		if enemy.status_popup_cd <= 0.0 or enemy.hp <= 0.0:
-			damage_popup.emit(enemy.position, enemy.status_damage, rpm >= T.OVERDRIVE_RPM)
+			var overdrive := rpm >= T.OVERDRIVE_RPM
+			damage_popup.emit(enemy.position, enemy.status_damage, overdrive)
+			enemy_damaged.emit(enemy, enemy.position, enemy.status_damage, overdrive, true)
 			enemy.status_damage = 0.0
 			enemy.status_popup_cd = T.STATUS_POPUP_PERIOD
 	else:
-		damage_popup.emit(enemy.position, damage, rpm >= T.OVERDRIVE_RPM)
+		var overdrive := rpm >= T.OVERDRIVE_RPM
+		damage_popup.emit(enemy.position, damage, overdrive)
+		enemy_damaged.emit(enemy, enemy.position, damage, overdrive, false)
 		impact.emit(enemy.position)
 	if enemy.hp > 0.0:
 		return false
 	enemies.erase(enemy)
 	shattered.emit(enemy.kind, enemy.position)
 	kills += 1
+	var was_cooling := launch_cd > 0.0
 	launch_cd = 0.0
+	if was_cooling:
+		launch_refunded.emit(position)
 	var reward := float(T.ENEMY_REWARD[enemy.kind])
 	if enemy.kind == T.Enemy.GEMINI and count_kind(T.Enemy.GEMINI) == 1:
 		reward = T.GEMINI_FIRST_REWARD
@@ -362,7 +421,7 @@ func hurt(enemy: Enemy, damage: float, weapon := NO_WEAPON, full_reward := false
 		reward += T.SCYTHE_BONUS_II if socket_tier[weapons.find(weapon)] == 2 else T.SCYTHE_BONUS
 	if (weapon != NO_WEAPON or passive) and not full_reward and not enemy.is_boss():
 		reward *= weapon_reward_multiplier()
-	change_rpm(reward)
+	change_rpm(reward * core_gain_mult())
 	if enemy.corrosion > 0.0 and not reaper_nova and not reaper_used.has(enemy):
 		reaper_burst(enemy.position)
 	return true
@@ -425,6 +484,8 @@ func spawn(kind: int) -> void:
 		var excluded := acos(clampf(cosine, -1.0, 1.0))
 		heading = offset.angle() + spawn_rng.randf_range(excluded, TAU - excluded)
 	enemies.append(Enemy.new(kind, T.CENTER + Vector2.from_angle(heading) * ring, wave))
+	if kind == T.Enemy.SAW:
+		saw_spawned = true
 
 func add_weapon(kind: int, slot := -1) -> void:
 	if weapons.has(kind):
@@ -500,7 +561,7 @@ func pick(kind: int) -> void:
 		fusion.emit(position + socket_direction(slot) * T.PLAYER_RADIUS)
 	else:
 		add_weapon(kind, target_socket)
-	change_rpm(T.DRAFT_RPM)
+	change_rpm(T.DRAFT_RPM * core_gain_mult())
 	contact_iframe = maxf(contact_iframe, T.DRAFT_GRACE)
 	recent_time = -INF
 	recent_enemy = null
@@ -574,7 +635,8 @@ func weapon_reward_multiplier() -> float:
 	return 1.0 if weapon_reward_time > 0.0 else T.PASSIVE_WEAPON_REWARD_MULT
 
 func weapon_base() -> float:
-	return (T.WEAPON_BASE + T.WEAPON_RPM * rpm) * (1.0 + T.WOBBLE_DAMAGE * eccentricity)
+	return (T.WEAPON_BASE + T.WEAPON_RPM * rpm) * (
+		1.0 + T.WOBBLE_DAMAGE * eccentricity) * float(T.CORE_WEAPON_DMG[core])
 
 func damage_mult(slot: int) -> float:
 	return T.WEAPON_TIER2_DMG if socket_tier[slot] == 2 else 1.0
@@ -646,7 +708,7 @@ func check_contact_weapon(slot: int, tip: Vector2) -> void:
 					var mortar := weapons.find(T.Weapon.MORTAR)
 					socket_cd[mortar] = countdown(socket_cd[mortar], T.VOLCANIC_CUT)
 			T.Weapon.BUCKLER:
-				change_rpm(float(T.BUCKLER_RPM[tier]) * weapon_reward_multiplier())
+				change_rpm(float(T.BUCKLER_RPM[tier]) * weapon_reward_multiplier() * core_gain_mult())
 				parry_cd = countdown(parry_cd, T.BUCKLER_PARRY_CUT[tier])
 				solar_shockwave()
 
@@ -822,6 +884,7 @@ func step_projectile(shot: Projectile, dt: float) -> bool:
 
 func detonate(shot: Projectile) -> void:
 	var radius := float(T.MORTAR_BLAST[shot.tier - 1])
+	heavy_blast.emit()
 	nova.emit(shot.position, radius, T.ALLOY_COLORS[T.Alloy.VOLCANIC])
 	blast(shot.position, radius, shot.damage, shot.kind, T.MORTAR_KICK)
 
@@ -841,6 +904,7 @@ func solar_shockwave(from_parry := false) -> void:
 	if solar <= 0.0:
 		return
 	launch_cd = 0.0
+	heavy_blast.emit()
 	nova.emit(position, T.SOLAR_RADIUS, T.ALLOY_COLORS[T.Alloy.SOLAR])
 	blast(position, T.SOLAR_RADIUS, T.SOLAR_DAMAGE * solar * weapon_base(),
 		NO_WEAPON if from_parry else T.Weapon.BUCKLER, T.SOLAR_KICK)
@@ -857,7 +921,7 @@ func reaper_burst(point: Vector2) -> void:
 	if reaper <= 0.0:
 		return
 	var damage: float = T.REAPER_DAMAGE * reaper * weapon_base()
-	change_rpm(T.REAPER_RPM * reaper * weapon_reward_multiplier())
+	change_rpm(T.REAPER_RPM * reaper * weapon_reward_multiplier() * core_gain_mult())
 	nova.emit(point, T.REAPER_RADIUS, T.ALLOY_COLORS[T.Alloy.REAPER])
 	for enemy in enemies.duplicate():
 		if overlaps(enemy, point, T.REAPER_RADIUS):
@@ -885,8 +949,10 @@ func record_hit(enemy: Enemy, normal: Vector2, loss: float, iframe: float, beam 
 	recent_ring = enemy != null and enemy.ring_armed()
 	recent_tether = beam
 	contact_iframe = iframe
+	unparried_hits += 1
 	var spark_hit := beam or (enemy != null and enemy.is_boss())
 	boss_grace_pending = not qa_god and spark_hit and loss >= rpm and parry_cd <= T.PARRY_GRACE
+	player_hit.emit(position, loss)
 	change_rpm(-recent_loss)
 
 static func knockback(enemy: Enemy) -> float:
@@ -970,8 +1036,10 @@ func tick_boss(enemy: Enemy, dt: float) -> void:
 				enemy.saw_ring_down = maxf(enemy.saw_ring_down, T.RING_OVERHEAT_TIME)
 			nova.emit(enemy.position, T.BOSS_BURST_RADIUS, Color("#ff5722") if enemy.kind == T.Enemy.GOLIATH else Color("#ff62d8"))
 			if position.distance_to(enemy.position) < T.BOSS_BURST_RADIUS and contact_iframe == 0.0 and parry_active == 0.0:
+				var burst_loss := T.BOSS_BURST_LOSS * core_loss_mult()
 				contact_iframe = T.BOSS_IFRAME
-				change_rpm(-T.BOSS_BURST_LOSS)
+				player_hit.emit(position, burst_loss)
+				change_rpm(-burst_loss)
 
 func tether_live() -> bool:
 	return boss_active and wave == 2 and tether_down == 0.0 and count_kind(T.Enemy.GEMINI) == 2
@@ -997,7 +1065,7 @@ func check_tether() -> void:
 		parry(null, normal, 0.0, true)
 	elif contact_iframe == 0.0:
 		velocity = -normal * T.TETHER_KICK
-		record_hit(null, normal, T.TETHER_LOSS, T.BOSS_IFRAME, true)
+		record_hit(null, normal, T.TETHER_LOSS * core_loss_mult(), T.BOSS_IFRAME, true)
 
 func oil_traction(point: Vector2, radius: float, multiplier: float) -> float:
 	for hazard in hazards:
@@ -1027,16 +1095,18 @@ func tick_hazards(dt: float) -> void:
 				if distance < radius + T.PLAYER_RADIUS:
 					position = point + outward * (radius + T.PLAYER_RADIUS)
 					velocity = pillar_kick(velocity, outward, T.PILLAR_PLAYER_RESTITUTION, T.PILLAR_PLAYER_KICK)
-					impact.emit(point + outward * radius)
+					var hit_point := point + outward * radius
+					impact.emit(hit_point)
+					ricochet.emit(hit_point)
 					hazard.pulse = T.PILLAR_PULSE_TIME
 			T.Hazard.OIL:
 				if distance <= radius + T.OIL_RADIUS_SHARE * T.PLAYER_RADIUS and velocity.length_squared() < T.OIL_STICKY_SPEED * T.OIL_STICKY_SPEED:
-					change_rpm(-T.OIL_SPIN_LOSS * dt)
+					change_rpm(-T.OIL_SPIN_LOSS * core_loss_mult() * dt)
 			T.Hazard.MAGNET:
 				if distance > T.MAGNET_DEAD_ZONE and distance < radius + T.PLAYER_RADIUS:
 					velocity -= outward * T.MAGNET_PLAYER_PULL * dt
 				if distance < T.MAGNET_CORE + 0.5 * T.PLAYER_RADIUS:
-					change_rpm(-T.MAGNET_SPIN_LOSS * dt)
+					change_rpm(-T.MAGNET_SPIN_LOSS * core_loss_mult() * dt)
 			T.Hazard.VENT:
 				var eruption := vent_phase(hazard) >= T.VENT_ERUPTION
 				if eruption and not hazard.erupting:
@@ -1044,9 +1114,11 @@ func tick_hazards(dt: float) -> void:
 					flame.emit(point, Vector2.UP, Color("#ff5722"))
 				hazard.erupting = eruption
 				if eruption and distance < radius + T.VENT_RADIUS_SHARE * T.PLAYER_RADIUS and parry_active == 0.0 and contact_iframe == 0.0:
+					var vent_loss := T.VENT_SPIN_LOSS * core_loss_mult()
 					contact_iframe = T.BOSS_IFRAME
 					velocity = outward * T.VENT_PLAYER_KICK
-					change_rpm(-T.VENT_SPIN_LOSS)
+					player_hit.emit(position, vent_loss)
+					change_rpm(-vent_loss)
 		if phase != T.Phase.PLAY:
 			return
 		for enemy in enemies.duplicate():
@@ -1064,7 +1136,9 @@ func tick_enemy_hazard(enemy: Enemy, hazard: Dictionary, point: Vector2, radius:
 				enemy.position = point + outward * (radius + enemy.radius)
 				enemy.velocity = pillar_kick(enemy.velocity, outward, T.PILLAR_ENEMY_RESTITUTION, T.PILLAR_ENEMY_KICK)
 				hazard.pulse = T.PILLAR_PULSE_TIME
-				impact.emit(point + outward * radius)
+				var hit_point := point + outward * radius
+				impact.emit(hit_point)
+				ricochet.emit(hit_point)
 				if speed >= T.PILLAR_DAMAGE_SPEED and enemy.pillar_cd == 0.0:
 					enemy.pillar_cd = T.PILLAR_COOLDOWN
 					hurt(enemy, roundf(T.PILLAR_DAMAGE[0] + T.PILLAR_DAMAGE[1] * rpm), NO_WEAPON, false, false, false, true)
