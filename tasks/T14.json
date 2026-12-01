@@ -1,0 +1,4 @@
+{ "id": "T14", "title": "M2 QA: play test the build factory", "agent": "agy", "role": "qa", "session": "resume", "deps": ["T10", "T12", "T13"],
+  "allowed": ["tools/playtest.mjs", "reports/T14-m2-qa.md", "docs/roles/qa.md"],
+  "deliverables": ["reports/T14-m2-qa.md", "docs/roles/qa.md"],
+  "gates": ["result-json"] }

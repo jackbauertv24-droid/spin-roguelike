@@ -1,0 +1,5 @@
+{ "id": "T12", "title": "M2 art: new weapons and synergy effects", "agent": "codex", "role": "artist", "session": "fresh", "deps": ["T11"],
+  "allowed": ["game/assets/**", "docs/art/**", "docs/roles/artist.md", "reports/T12-m2-art.md"],
+  "deliverables": ["reports/T12-m2-art.md", "docs/roles/artist.md"],
+  "gates": ["png-assets", "result-json"],
+  "png": { "dir": "game/assets", "opaque": ["world/bg_pedestal.png"], "budgetBytes": 3000000 } }

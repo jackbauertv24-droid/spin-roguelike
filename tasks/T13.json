@@ -1,0 +1,4 @@
+{ "id": "T13", "title": "M2 code: build factory", "agent": "codex", "role": "engineer", "session": "fresh", "deps": ["T11"],
+  "allowed": ["game/**", "docs/roles/engineer.md", "reports/T13-m2-code.md"],
+  "deliverables": ["reports/T13-m2-code.md"],
+  "gates": ["godot-tests", "result-json"] }

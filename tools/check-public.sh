@@ -4,9 +4,9 @@
 #        tools/check-public.sh --staged   (scan staged changes)
 set -u
 if [ "${1:-}" = "--staged" ]; then
-  content() { git diff --cached -U0 --no-color | grep -E '^\+' | grep -vE '^\+\+\+'; }
+  content() { git diff --cached -U0 --no-color -- . ':(exclude)tools/check-public.sh' ':(exclude)tools/verify.mjs' | grep -E '^\+' | grep -vE '^\+\+\+'; }
 else
-  content() { git ls-files -z | xargs -0 grep -nHI -E '.' 2>/dev/null | grep -v '^tools/check-public.sh:'; }
+  content() { git ls-files -z | xargs -0 grep -nHI -E '.' 2>/dev/null | grep -vE '^tools/(check-public.sh|verify.mjs):'; }
 fi
 patterns=(
   '/config/'                      # host paths

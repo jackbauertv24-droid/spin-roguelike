@@ -1,0 +1,6 @@
+{ "id": "T11", "title": "M2 design: build factory", "agent": "agy", "role": "designer", "session": "fresh",
+  "allowed": ["docs/design-m2.md", "docs/assets-m2.md", "docs/roles/designer.md", "reports/T11-m2-design.md"],
+  "deliverables": ["docs/design-m2.md", "docs/assets-m2.md", "docs/roles/designer.md", "reports/T11-m2-design.md"],
+  "gates": ["doc-sections", "result-json"],
+  "docSections": { "docs/design-m2.md": ["Scope", "Weapons", "Fusion", "Synergies", "Draft", "Tuning", "Balance targets", "Out of M2", "Acceptance"],
+                   "docs/assets-m2.md": ["Asset list", "Style"] } }
