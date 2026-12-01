@@ -19,6 +19,7 @@ func run() -> void:
 	test_gestures()
 	test_seed_selection()
 	test_seed_replay()
+	test_qa_hooks()
 	test_launch_and_bounce()
 	test_parry()
 	test_weapons()
@@ -32,7 +33,7 @@ func run() -> void:
 	test_draft_badges()
 	test_balance()
 	test_idle_after_drafts()
-	print("M4 tests: %d checks, %d failures" % [checks, failures])
+	print("T22 tests: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
 func expect(condition: bool, message: String) -> void:
@@ -818,3 +819,46 @@ func test_seed_replay() -> void:
 	first.reforge()
 	replay.reforge()
 	expect(first.draft_hand == replay.draft_hand, "same-seed reforges reproduce the same hand")
+
+func test_qa_hooks() -> void:
+	var defaults := {"bowl": 0, "boss": false, "god": false}
+	expect(RunSeed.parse_qa("?seed=12") == defaults, "normal challenge URLs leave QA hooks off")
+	expect(RunSeed.parse_qa("?qa_phase=boss") == defaults, "boss phase requires a valid bowl")
+	expect(RunSeed.parse_qa("?qa_%62owl=%32&qa_phase=%62oss&qa_god=%31") ==
+		{"bowl": 2, "boss": true, "god": true}, "QA parameters accept percent encoding")
+	expect(RunSeed.parse_qa("?qa_bowl=2&qa_bowl=3&qa_phase=boss&qa_god=1") ==
+		{"bowl": 0, "boss": false, "god": true}, "duplicates disable only the affected QA parameter")
+	expect(RunSeed.parse_qa("?qa_bowl=3&qa_phase=boss&qa_phase=boss&qa_god=1&qa_god=1") ==
+		{"bowl": 3, "boss": false, "god": false}, "duplicated phase and god flags stay disabled")
+	for query in ["?qa_bowl=0", "?qa_bowl=4", "?qa_bowl=2%00", "?qa_bowl=01", "?qa_bowl=",
+		"?qa_god", "?qa_god=true", "?qa_god=0", "?qa_god=1%FF", "?qa_god%00=1", "?QA_GOD=1"]:
+		expect(RunSeed.parse_qa(query) == defaults, "invalid QA query stays inactive: " + query)
+	var base := Sim.new(42)
+	var same := Sim.new(42)
+	same.apply_qa(defaults)
+	expect(not same.qa_run and base.weapons == same.weapons and base.hazards == same.hazards
+		and base.next_pot_tick == same.next_pot_tick, "absent hooks preserve seeded startup")
+	for bowl in range(1, 4):
+		var sim := Sim.new(42)
+		var query := "?seed=42&qa_bowl=%d&qa_phase=boss&qa_god=1" % bowl
+		sim.apply_qa(RunSeed.parse_qa(query))
+		var bosses := sim.live_bosses()
+		expect(sim.qa_run and sim.qa_god and sim.wave == bowl - 1 and sim.boss_active
+			and sim.stage_ticks == T.WAVE_TIME * T.HZ and sim.hazards.size() == T.HAZARD_LAYOUT[bowl - 1].size(),
+			"QA jumps directly to the selected bowl's boss and hazards")
+		expect(bosses.size() == (2 if bowl == 3 else 1) and bosses[0].kind == T.Enemy.REGENT + bowl - 1
+			and sim.enemies.size() == bosses.size() and sim.bosses_slain == 0,
+			"QA starts the correct encounter with no skipped boss credit")
+		expect(RunSeed.resolve(query, "2026-12-01") == sim.run_seed and base.weapons == sim.weapons,
+			"QA parameters do not change seed resolution or the starter")
+		sim.rpm = 100.0
+		sim.frame(DT)
+		sim.record_hit(bosses[0], Vector2.RIGHT, 720.0, 0.45)
+		expect(sim.rpm == 100.0 and sim.recent_loss == 0.0 and not sim.boss_grace_pending,
+			"QA god mode protects against passive drain and lethal contact")
+		sim.tap()
+		expect(sim.rpm == 100.0 + T.BOSS_PARRY_GAIN, "QA god mode preserves the parry reward without refunding damage")
+	var horde := Sim.new(42)
+	horde.apply_qa(RunSeed.parse_qa("?qa_bowl=2"))
+	expect(horde.qa_run and not horde.qa_god and horde.wave == 1 and not horde.boss_active
+		and horde.enemies.size() == 3, "QA bowl alone starts its horde")

@@ -15,6 +15,8 @@ var card_bytes := PackedByteArray()
 var card_requested := false
 var browser_actions: JavaScriptObject
 var browser_finish: JavaScriptObject
+var previous_accumulated_input := true
+var direct_end_input := false
 var gesture := InputState.new()
 var art := Art.new()
 var hud := Hud.new()
@@ -32,12 +34,16 @@ func _ready() -> void:
 	add_child(hud)
 	hud.configure(stamp, art)
 	if OS.has_feature("web"):
-		browser_actions = JavaScriptBridge.eval(FileAccess.get_file_as_string("res://scripts/result_share.js"))
+		JavaScriptBridge.eval(FileAccess.get_file_as_string("res://scripts/result_share.js"), true)
+		browser_actions = JavaScriptBridge.get_interface("deadspinResultShare")
 		browser_finish = JavaScriptBridge.create_callback(on_browser_finish)
 	restart()
 
 func restart() -> void:
+	restore_input_mode()
 	run_serial += 1
+	if browser_actions != null:
+		browser_actions.reset(run_serial)
 	card_bytes.clear()
 	card_requested = false
 	run_day = RunSeed.utc_day(int(Time.get_unix_time_from_system()))
@@ -46,6 +52,7 @@ func restart() -> void:
 		var window := JavaScriptBridge.get_interface("window")
 		query = str(window.location.search)
 	sim = Sim.new(RunSeed.resolve(query, run_day))
+	sim.apply_qa(RunSeed.parse_qa(query))
 	art.reset(sim)
 	hud.reset()
 	sim.parry_feedback.connect(hud.parry_feedback)
@@ -78,7 +85,20 @@ func refresh(delta: float) -> void:
 	hud.sync(sim, delta, end_guard, art)
 	if sim.phase == T.Phase.END and not card_requested:
 		card_requested = true
-		prepare_card(run_serial)
+		if not sim.qa_run:
+			if OS.has_feature("web"):
+				previous_accumulated_input = Input.use_accumulated_input
+				Input.use_accumulated_input = false
+				direct_end_input = true
+			prepare_card(run_serial)
+
+func _exit_tree() -> void:
+	restore_input_mode()
+
+func restore_input_mode() -> void:
+	if direct_end_input:
+		Input.use_accumulated_input = previous_accumulated_input
+		direct_end_input = false
 
 func prepare_card(serial: int) -> void:
 	var png := await ResultCard.render(self, sim, run_day, art)
@@ -99,6 +119,10 @@ func end_action(target: int) -> void:
 		Hud.RESTART:
 			restart()
 		Hud.SHARE_CARD:
+			hud.share_status.text = "Opening share sheet..."
+			if browser_actions == null:
+				hud.share_status.text = "Sharing unavailable. Use Save PNG."
+				return
 			browser_actions.share(Marshalls.raw_to_base64(card_bytes), filename, browser_finish, run_serial)
 		Hud.SAVE_CARD:
 			if OS.has_feature("web"):
@@ -112,6 +136,10 @@ func end_action(target: int) -> void:
 				file.store_buffer(card_bytes)
 				hud.share_status.text = "Saved to the game's user data folder." if file.get_error() == OK else "Could not save the PNG."
 		Hud.COPY_LINK:
+			hud.share_status.text = "Copying challenge link..."
+			if browser_actions == null:
+				hud.share_status.text = "Could not open the challenge link."
+				return
 			browser_actions.copy(str(sim.run_seed), browser_finish, run_serial)
 
 func _unhandled_input(event: InputEvent) -> void:

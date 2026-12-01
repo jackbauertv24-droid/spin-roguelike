@@ -17,6 +17,7 @@ const COPY_LINK := -6
 const SOCKET_TARGET := 10
 
 var wave_label: Label
+var qa_label: Label
 var boss_label: Label
 var boss_bar: ProgressBar
 var draft_title: Label
@@ -58,6 +59,8 @@ func configure(stamp: String, art: Art) -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	z_index = 20
 	wave_label = label(self, "", T.WAVE_LABEL, 27)
+	qa_label = label(self, "QA RUN", Rect2(28, 76, 168, 30), 22)
+	qa_label.modulate = GOLD
 	timer_label = label(self, "", T.TIMER_LABEL, T.TIMER_FONT, HORIZONTAL_ALIGNMENT_CENTER)
 	score_label = label(self, "", T.SCORE_LABEL, 24, HORIZONTAL_ALIGNMENT_RIGHT)
 	boss_label = label(self, "", Rect2(190, 20, 340, 28), 20, HORIZONTAL_ALIGNMENT_CENTER)
@@ -156,6 +159,7 @@ func sync(sim: Sim, dt: float, guard: float, art: Art) -> void:
 	draft.visible = sim.phase == T.Phase.DRAFT
 	var show_top := not draft.visible and sim.phase != T.Phase.END
 	wave_label.visible = show_top
+	qa_label.visible = sim.qa_run and show_top
 	timer_label.visible = show_top and not sim.boss_active
 	score_label.visible = show_top
 	boss_label.visible = show_top and sim.boss_active
@@ -175,7 +179,11 @@ func sync(sim: Sim, dt: float, guard: float, art: Art) -> void:
 	if sim.phase == T.Phase.END and not end_screen.visible:
 		end_screen.show()
 		end_title.text = result_title(sim)
-		end_seed.text = "SEED  %d" % sim.run_seed
+		end_seed.text = "%sSEED  %d" % ["QA RUN  |  " if sim.qa_run else "", sim.run_seed]
+		var web_result := OS.has_feature("web") and not sim.qa_run
+		share_card.visible = web_result
+		copy_link.visible = web_result
+		save_card.visible = not sim.qa_run
 		end_title.modulate = GOLD if sim.won else RED
 		end_stats.text = "BOSSES  %d/3\nTIME  %s\nPEAK RPM  %d\nKILLS  %d\nPARRIES  %d" % [
 			sim.bosses_slain, clock_text(int(sim.sim_time)), roundi(sim.peak), sim.kills, sim.parries]
@@ -227,7 +235,7 @@ func target_at(point: Vector2, sim: Sim, guard: float) -> int:
 			return RESTART
 		if share_card.visible and not share_card.disabled and share_card.get_rect().has_point(point):
 			return SHARE_CARD
-		if not save_card.disabled and save_card.get_rect().has_point(point):
+		if save_card.visible and not save_card.disabled and save_card.get_rect().has_point(point):
 			return SAVE_CARD
 		if copy_link.visible and copy_link.get_rect().has_point(point):
 			return COPY_LINK

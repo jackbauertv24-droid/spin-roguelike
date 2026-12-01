@@ -21,6 +21,8 @@ signal flame(point: Vector2, direction: Vector2, tint: Color)
 var rng := RandomNumberGenerator.new()
 var spawn_rng := RandomNumberGenerator.new()
 var run_seed: int
+var qa_run := false
+var qa_god := false
 var enemies: Array[Enemy] = []
 var weapons: Array[int] = []
 var socket_cd: Array[float] = []
@@ -114,7 +116,22 @@ static func body_damage(spin: float, speed: float) -> float:
 static func drain_rate(wave_index: int, spin: float) -> float:
 	return float(T.DRAIN[wave_index]) + (T.OVERDRIVE_DRAIN if spin > T.OVERDRIVE_RPM else 0.0)
 
-func change_rpm(amount: float) -> void:
+func apply_qa(options: Dictionary) -> void:
+	qa_god = options.god
+	var bowl: int = options.bowl
+	qa_run = qa_god or bowl > 0
+	if bowl == 0:
+		return
+	wave = bowl - 1
+	enemies.clear()
+	start_bowl()
+	if options.boss:
+		stage_ticks = T.WAVE_TIME * T.HZ
+		start_boss()
+
+func change_rpm(amount: float, purchase := false) -> void:
+	if qa_god and amount < 0.0 and not purchase:
+		return
 	rpm = clampf(rpm + amount, 0.0, T.MAX_RPM)
 	peak = maxf(peak, rpm)
 	if rpm <= 0.0 and not boss_grace_pending:
@@ -463,7 +480,7 @@ func reforge() -> void:
 				draft_hand[0] = kind
 				break
 	draft_rerolled = true
-	change_rpm(-T.REFORGE_COST)
+	change_rpm(-T.REFORGE_COST, true)
 
 func select_socket(slot: int) -> void:
 	if phase == T.Phase.DRAFT and slot >= 0 and slot < weapons.size() and weapons[slot] == NO_WEAPON:
@@ -863,13 +880,13 @@ func tick_statuses(dt: float) -> void:
 func record_hit(enemy: Enemy, normal: Vector2, loss: float, iframe: float, beam := false) -> void:
 	recent_enemy = enemy
 	recent_normal = normal
-	recent_loss = minf(rpm, loss)
+	recent_loss = 0.0 if qa_god else minf(rpm, loss)
 	recent_time = sim_time
 	recent_ring = enemy != null and enemy.ring_armed()
 	recent_tether = beam
 	contact_iframe = iframe
 	var spark_hit := beam or (enemy != null and enemy.is_boss())
-	boss_grace_pending = spark_hit and loss >= rpm and parry_cd <= T.PARRY_GRACE
+	boss_grace_pending = not qa_god and spark_hit and loss >= rpm and parry_cd <= T.PARRY_GRACE
 	change_rpm(-recent_loss)
 
 static func knockback(enemy: Enemy) -> float:

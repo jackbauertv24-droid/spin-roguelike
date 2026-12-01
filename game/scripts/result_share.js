@@ -1,41 +1,100 @@
-(() => ({
-  share(encoded, filename, finish, run) {
-    try {
-      const bytes = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
-      const file = new File([bytes], filename, { type: "image/png" });
-      const data = { files: [file] };
-      if (navigator.canShare?.(data) && navigator.share) {
-        navigator.share(data).then(
-          () => finish(run, "Card shared."),
-          error => finish(run, error.name === "AbortError" ? "" : "Share unavailable. Use Save PNG.")
-        );
-        return;
-      }
-    } catch {
-      // Some browsers expose Web Share but cannot share PNG files.
-    }
-    finish(run, "Share unavailable. Use Save PNG.");
-  },
+window.deadspinResultShare = (() => {
+  let activeRun = 0;
+  let closePanel;
 
-  copy(seed, finish, run) {
-    const url = new URL(window.location.href);
-    url.searchParams.set("seed", seed);
-    const link = url.href;
-    const showLink = () => {
-      window.prompt("Copy this challenge link:", link);
-      finish(run, "");
-    };
-    try {
-      if (navigator.clipboard?.writeText) {
-        navigator.clipboard.writeText(link).then(
-          () => finish(run, "Challenge link copied."),
-          showLink
-        );
-        return;
+  function selectLink(link) {
+    closePanel?.();
+    const dialog = document.createElement("dialog");
+    dialog.setAttribute("aria-label", "Copy challenge link");
+    dialog.style.cssText = "box-sizing:border-box;width:min(92vw,32rem);padding:1.25rem;" +
+      "border:2px solid #ffe082;border-radius:12px;color:#fff;background:#23212f;font:16px system-ui";
+    const label = document.createElement("label");
+    label.textContent = "Copy this challenge link";
+    const field = document.createElement("input");
+    field.type = "text";
+    field.readOnly = true;
+    field.value = link;
+    field.style.cssText = "box-sizing:border-box;width:100%;margin:0.75rem 0;padding:0.75rem;font:inherit";
+    label.append(field);
+    const close = document.createElement("button");
+    close.textContent = "Close";
+    close.style.cssText = "min-height:44px;padding:0 1rem;font:inherit";
+    const cleanUp = () => {
+      dialog.remove();
+      if (closePanel === dismiss) {
+        closePanel = undefined;
+        document.querySelector("canvas")?.focus();
       }
-    } catch {
-      // The selectable link also works in browsers without clipboard permission.
+    };
+    const dismiss = () => {
+      if (typeof dialog.close === "function") dialog.close();
+      cleanUp();
+    };
+    closePanel = dismiss;
+    close.addEventListener("click", dismiss);
+    dialog.addEventListener("close", cleanUp);
+    dialog.append(label, close);
+    document.body.append(dialog);
+    if (typeof dialog.showModal === "function") {
+      dialog.showModal();
+    } else {
+      dialog.open = true;
+      dialog.style.cssText += ";position:fixed;inset:0;height:max-content;margin:auto;z-index:1000";
     }
-    showLink();
+    field.focus();
+    field.select();
+    field.setSelectionRange(0, link.length);
   }
-}))()
+
+  return {
+    reset(run) {
+      activeRun = run;
+      closePanel?.();
+    },
+
+    share(encoded, filename, finish, run) {
+      const fallback = () => finish(run, "Sharing unavailable. Use Save PNG.");
+      try {
+        const bytes = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
+        const file = new File([bytes], filename, { type: "image/png" });
+        const data = { files: [file] };
+        if (navigator.share && (!navigator.canShare || navigator.canShare(data))) {
+          navigator.share(data).then(
+            () => finish(run, "Card shared."),
+            error => error.name === "AbortError"
+              ? finish(run, "Share canceled. Use Save PNG.")
+              : fallback()
+          );
+          return;
+        }
+      } catch {
+        // Sharing can fail synchronously inside a restricted browser.
+      }
+      fallback();
+    },
+
+    copy(seed, finish, run) {
+      const url = new URL(window.location.href);
+      for (const key of ["qa_bowl", "qa_phase", "qa_god"]) url.searchParams.delete(key);
+      url.searchParams.set("seed", seed);
+      const link = url.href;
+      const fallback = () => {
+        if (run !== activeRun) return;
+        selectLink(link);
+        finish(run, "Select Copy to keep the challenge link.");
+      };
+      try {
+        if (navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(link).then(
+            () => finish(run, "Link copied!"),
+            fallback
+          );
+          return;
+        }
+      } catch {
+        // Clipboard writes can also fail synchronously.
+      }
+      fallback();
+    }
+  };
+})();

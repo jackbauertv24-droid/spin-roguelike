@@ -43,3 +43,38 @@ static func utc_day(unix_seconds: int) -> String:
 static func resolve(query: String, day: String) -> int:
 	var override := parse_query(query)
 	return day.replace("-", "").to_int() if override == INVALID_SEED else override
+
+static func parse_qa(query: String) -> Dictionary:
+	var values := {}
+	for field in query.trim_prefix("?").split("&", false):
+		var pair := field.split("=", true, 1)
+		for key in ["qa_bowl", "qa_phase", "qa_god"]:
+			if matches_query_token(pair[0], key):
+				# A duplicate or missing value disables just this parameter.
+				values[key] = pair[1] if pair.size() == 2 and not values.has(key) else ""
+				break
+	var bowl := 0
+	for number in range(1, 4):
+		if matches_query_token(values.get("qa_bowl", ""), str(number)):
+			bowl = number
+			break
+	return {
+		"bowl": bowl,
+		"boss": bowl > 0 and matches_query_token(values.get("qa_phase", ""), "boss"),
+		"god": matches_query_token(values.get("qa_god", ""), "1"),
+	}
+
+static func matches_query_token(encoded: String, token: String) -> bool:
+	var cursor := 0
+	for index in token.length():
+		if cursor >= encoded.length():
+			return false
+		if encoded[cursor] == "%":
+			if encoded.substr(cursor + 1, 2).to_lower() != "%02x" % token.unicode_at(index):
+				return false
+			cursor += 3
+		elif encoded[cursor] == token[index]:
+			cursor += 1
+		else:
+			return false
+	return cursor == encoded.length()
