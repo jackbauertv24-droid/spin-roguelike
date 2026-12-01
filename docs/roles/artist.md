@@ -20,3 +20,9 @@ Append the milestone's exact subject suffix and “Isolated single object center
 - The generator follows the silhouette description more reliably than the supplied pixel coordinates. A centered canvas still needs a separate mount check. Keep the clamp footprint clear enough to recognize on a crowded rim.
 - A horizontal bridge needs visible pixels at both socket anchors. The top of the arch is a separate landmark. The nova needs near-white energy for runtime tinting.
 - Black ink can disappear on the dark bowl and very fine scratches can turn into noise during rotation. Check the silhouette, bright bevels, and any trim at game scale.
+
+## Circular arenas and boss effects
+
+- Give new bowls the original bowl texture as the geometry reference. Unwrap the render into a polar preview to spot where the painted floor-to-wall seam moves. Remap the source seam and outside edge separately. A uniform resize can align one of those landmarks while leaving the other off the collision radius.
+- Tone floor colors separately from the rim. Sample the floor across the playable area to make sure its large lines and bright accents leave enough contrast for sprites. Record the measurement method and any seam variation from raster sampling.
+- Inspect the saw ring against its boss hull and check alpha on every pixel inside the gameplay opening. Check the tether against the two actual attachment pixels and scan for gaps between them. Keep the exact delivered prompts, including any corrections after the first render.
