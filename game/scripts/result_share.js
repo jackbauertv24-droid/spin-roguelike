@@ -1,9 +1,10 @@
 window.deadspinResultShare = (() => {
+  const COPY_PROMPT = "Select Copy to keep the challenge link.";
   let activeRun = 0;
   let closePanel;
 
-  function selectLink(link) {
-    closePanel?.();
+  function selectLink(link, onClose) {
+    closePanel?.(false);
     const dialog = document.createElement("dialog");
     dialog.setAttribute("aria-label", "Copy challenge link");
     dialog.style.cssText = "box-sizing:border-box;width:min(92vw,32rem);padding:1.25rem;" +
@@ -19,19 +20,26 @@ window.deadspinResultShare = (() => {
     const close = document.createElement("button");
     close.textContent = "Close";
     close.style.cssText = "min-height:44px;padding:0 1rem;font:inherit";
+    let closed = false;
+    let suppressNotify = false;
     const cleanUp = () => {
+      if (closed) return;
+      closed = true;
       dialog.remove();
       if (closePanel === dismiss) {
         closePanel = undefined;
         document.querySelector("canvas")?.focus();
       }
+      if (!suppressNotify) onClose?.();
     };
-    const dismiss = () => {
+    const dismiss = (notify = true) => {
+      if (closed) return;
+      if (!notify) suppressNotify = true;
       if (typeof dialog.close === "function") dialog.close();
       cleanUp();
     };
     closePanel = dismiss;
-    close.addEventListener("click", dismiss);
+    close.addEventListener("click", () => dismiss(true));
     dialog.addEventListener("close", cleanUp);
     dialog.append(label, close);
     document.body.append(dialog);
@@ -49,10 +57,15 @@ window.deadspinResultShare = (() => {
   return {
     reset(run) {
       activeRun = run;
-      closePanel?.();
+      closePanel?.(false);
+    },
+
+    dismiss() {
+      closePanel?.(false);
     },
 
     share(encoded, filename, finish, run) {
+      closePanel?.(false);
       const fallback = () => finish(run, "Sharing unavailable. Use Save PNG.");
       try {
         const bytes = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
@@ -74,14 +87,17 @@ window.deadspinResultShare = (() => {
     },
 
     copy(seed, finish, run) {
+      closePanel?.(false);
       const url = new URL(window.location.href);
       for (const key of ["qa_bowl", "qa_phase", "qa_god"]) url.searchParams.delete(key);
       url.searchParams.set("seed", seed);
       const link = url.href;
       const fallback = () => {
         if (run !== activeRun) return;
-        selectLink(link);
-        finish(run, "Select Copy to keep the challenge link.");
+        selectLink(link, () => {
+          if (run === activeRun) finish(run, "");
+        });
+        finish(run, COPY_PROMPT);
       };
       try {
         if (navigator.clipboard?.writeText) {
