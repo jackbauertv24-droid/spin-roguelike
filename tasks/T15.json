@@ -1,0 +1,5 @@
+{ "id": "T15", "title": "M3 design: arenas and bosses", "agent": "agy", "role": "designer", "session": "fresh", "deps": ["T14"],
+  "allowed": ["docs/design-m3.md", "docs/assets-m3.md", "docs/roles/designer.md", "reports/T15-m3-design.md"],
+  "deliverables": ["docs/design-m3.md", "docs/assets-m3.md", "reports/T15-m3-design.md"],
+  "gates": ["doc-sections", "result-json"],
+  "docSections": { "docs/design-m3.md": ["Scope", "Bowls", "Hazards", "Bosses", "Run structure", "Tuning", "Balance targets", "Out of M3", "Acceptance"], "docs/assets-m3.md": ["Asset list", "Style"] } }

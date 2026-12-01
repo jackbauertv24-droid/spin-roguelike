@@ -1,0 +1,4 @@
+{ "id": "T16", "title": "M3 art: bowls, hazards, bosses", "agent": "codex", "role": "artist", "session": "resume", "deps": ["T15"],
+  "allowed": ["game/assets/**", "docs/art/**", "docs/roles/artist.md", "reports/T16-m3-art.md"],
+  "deliverables": ["reports/T16-m3-art.md"], "gates": ["png-assets", "result-json"],
+  "png": { "dir": "game/assets", "opaque": ["world/bg_pedestal.png"], "budgetBytes": 6000000 } }

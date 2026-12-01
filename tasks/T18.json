@@ -1,0 +1,3 @@
+{ "id": "T18", "title": "M3 QA: bowls and bosses", "agent": "agy", "role": "qa", "session": "resume", "deps": ["T16", "T17"],
+  "allowed": ["tools/playtest.mjs", "reports/T18-m3-qa.md", "docs/roles/qa.md"],
+  "deliverables": ["reports/T18-m3-qa.md"], "gates": ["result-json"] }

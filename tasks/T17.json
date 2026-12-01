@@ -1,0 +1,3 @@
+{ "id": "T17", "title": "M3 code: arenas and bosses", "agent": "codex", "role": "engineer", "session": "fresh", "deps": ["T15"],
+  "allowed": ["game/**", "docs/roles/engineer.md", "reports/T17-m3-code.md"],
+  "deliverables": ["reports/T17-m3-code.md"], "gates": ["godot-tests", "result-json"] }
