@@ -1,0 +1,4 @@
+{ "id": "T05", "type": "code", "agent": "codex", "role": "engineer",
+  "allowed": ["game/**", "reports/T05-m1.md"],
+  "deliverables": ["reports/T05-m1.md", "game/scripts/tuning.gd", "game/tests/run_tests.gd"],
+  "gates": ["godot-tests"] }

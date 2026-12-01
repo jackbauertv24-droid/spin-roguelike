@@ -1,0 +1,4 @@
+{ "id": "T10", "title": "Play test: reliable end-screen detection and honest claims", "agent": "agy", "role": "qa", "session": "resume",
+  "allowed": ["tools/playtest.mjs", "reports/T10-playtest-fix.md"],
+  "deliverables": ["tools/playtest.mjs", "reports/T10-playtest-fix.md"],
+  "gates": ["result-json"] }

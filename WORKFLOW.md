@@ -30,7 +30,7 @@ All runs go through `tools/dispatch.sh <agent> <workdir> <outdir> "<prompt>"`. I
 ## 3. Process rules (decided by the owner)
 
 1. **Roles, not a council.** Each task has one owner by role. Parallelism means different tasks at once, not the same task several times. *Exception:* open-ended idea research, when the owner explicitly asks for every agent's view (done in rounds 1–2).
-2. **Confirm before dispatch** while the workflow is being worked out: show the owner the agent, its role, the exact brief, the files it may touch and the expected output, then wait for a yes.
+2. **Questions up front, then autonomy.** Collect open decisions in one batch at the start of a phase; then the coordinator runs the agreed plan end to end (dispatch, gates, merge, next milestone) without pausing. Stop only for a real blocker or a change to the plan. (Replaced "confirm before dispatch" on 12-01.)
 3. **Incremental milestones**, each checkpointed to GitHub with a playable build.
 4. **No heavy local installs on the coordinator machine.** Official builds run in GitHub Actions.
 5. **No code-drawn world art.** All world art is AI-generated.
@@ -45,6 +45,24 @@ All runs go through `tools/dispatch.sh <agent> <workdir> <outdir> "<prompt>"`. I
 - **Handoffs go through files in the repo**, never through an agent's memory.
 - **Claude merges** to `main`, pushes, and CI deploys Pages. Agents never push.
 - **Progress:** a `TASKS.md` in the repo listing task, owner, status and report link.
+
+## 4c. The pipeline (rules-based; adopted 12-01)
+
+The coordinator does not hand-run or hand-check routine work. Each task is two files in `tasks/`:
+`<id>.json` (agent, role, session mode, deps, allowed paths, deliverables, gates) and `<id>.md` (the brief).
+`node tools/pipeline.mjs run <ids...>` then, per task, with zero LLM tokens:
+
+1. waits until its `deps` are merged (independent tasks run in parallel);
+2. creates a worktree and writes the brief plus standard pipeline rules;
+3. runs the agent (fresh, or resuming the role's session);
+4. runs the gates (`tools/verify.mjs`): deliverables, allowed paths, public content, agent finished cleanly,
+   plus type gates (`godot-tests`, `png-assets`, `doc-sections`, `result-json`);
+5. on failure, sends the gate digest back to the same agent session once and re-verifies;
+6. on pass, commits, merges to main, pushes (CI then builds, tests and deploys); on a second failure, **escalates**;
+7. appends one line per event to a digest log. **The coordinator reads only the digest**, and opens details only on ESCALATE.
+
+Every agent ends by writing `scratch/result.json` (status, summary, claims with evidence). Gates verify what can be
+checked by machine; the owner's play of each milestone build covers the rest.
 
 ## 4a. Agent sessions (hybrid, adopted 12-01)
 

@@ -1,0 +1,4 @@
+{ "id": "T09", "type": "code", "agent": "codex", "role": "engineer", "session": "resume",
+  "allowed": ["game/**", "reports/T09-tuning.md", "docs/design.md", "docs/roles/engineer.md"],
+  "deliverables": ["reports/T09-tuning.md", "docs/roles/engineer.md", "game/tests/balance_sim.gd"],
+  "gates": ["godot-tests"] }

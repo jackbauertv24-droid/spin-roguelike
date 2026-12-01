@@ -1,0 +1,10 @@
+{ "id": "T04", "type": "art", "agent": "codex", "role": "artist",
+  "allowed": ["game/assets/**", "reports/T04-art.md", "docs/art/**"],
+  "deliverables": ["reports/T04-art.md", "game/assets/player/player_core.png", "game/assets/world/arena_bowl.png"],
+  "gates": ["png-assets"],
+  "png": { "dir": "game/assets", "opaque": ["world/bg_pedestal.png"], "budgetBytes": 1500000,
+    "sizes": { "world/bg_pedestal.png": "720x1280", "world/arena_bowl.png": "704x704", "player/player_core.png": "128x128",
+      "weapons/weapon_bone_scythe.png": "128x128", "weapons/weapon_magma_cleaver.png": "128x128", "weapons/weapon_tesla_coil.png": "128x128",
+      "enemies/enemy_clay_pot.png": "128x128", "enemies/enemy_saw_top.png": "160x160", "vfx/vfx_aim_chevron.png": "64x64",
+      "vfx/vfx_overdrive_aura.png": "256x256", "vfx/vfx_parry_ring.png": "192x192", "vfx/vfx_spark_burst.png": "160x160",
+      "vfx/vfx_pot_shard.png": "64x64", "vfx/vfx_lightning_arc.png": "192x64" } } }
