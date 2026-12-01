@@ -9,3 +9,5 @@ research/
 game/.godot/
 build/
 *.tmp
+node_modules/
+package-lock.json

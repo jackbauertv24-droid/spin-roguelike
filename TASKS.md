@@ -3,13 +3,14 @@
 | ID | Task | Owner (role) | Status | Report |
 |---|---|---|---|---|
 | T01 | Repo, Godot skeleton, web export to GitHub Pages, public-content check | Claude (coordinator) | done | [T01](reports/T01-setup.md) |
-| T02 | Design doc for M1 and asset list with style guide | agy (designer) | running | |
-| T02-X | Cross-check of the design doc | OpenCode (cross-checker) | after T02 | |
+| T02 | Design doc for M1 and asset list with style guide | agy (designer) | done (branch t02-design) | |
+| T02-X | Cross-check of the design doc | OpenCode (cross-checker) | running | |
 | T03 | Image capability test: transparent sprites in the game's style | Codex (test) | done: real alpha, on-style → Codex is the artist | |
-| T04 | M1 art | Codex (artist) | blocked by T02, T03 | |
+| T04 | M1 art | Codex (artist) | running | |
 | T05 | M1 gameplay code | Codex (engineer) | blocked by T02 | |
 | T05-X | Cross-check of the M1 code | OpenCode (cross-checker) | after T05 | |
 | T06 | Review, merge, playable M1 on Pages | Claude (coordinator) | blocked by T04, T05 | |
+| T08 | CI visual check: headless Chromium loads every build, fails on errors, publishes a screenshot | Claude (coordinator) | in progress | |
 
 ## Milestones
 - **M1 hook playable:** one bowl, pull-launch with kill refund, tap parry, RPM life/damage loop, 3 rim weapons, 2 enemies, a 90-second run.

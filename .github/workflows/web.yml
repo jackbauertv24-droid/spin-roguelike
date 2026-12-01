@@ -62,6 +62,23 @@ jobs:
           ls -la ../build/web
           test -s ../build/web/index.html
 
+      - name: Smoke test in headless Chromium (phone viewport)
+        run: |
+          set -e
+          npm install --no-save --silent playwright@1
+          npx playwright install --with-deps chromium > /dev/null
+          (cd build/web && python3 -m http.server 8060 > /dev/null 2>&1 &)
+          sleep 1
+          node tools/smoke.mjs http://localhost:8060/index.html build/web/ci-screenshot.png
+
+      - name: Keep screenshot as artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-screenshot
+          path: build/web/ci-screenshot.png
+          if-no-files-found: ignore
+
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/web
