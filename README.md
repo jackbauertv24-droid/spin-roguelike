@@ -6,6 +6,8 @@ Pull back and release to launch, tap on impact to parry, and bolt weapons onto y
 
 **Play the latest build:** https://jackbauertv24-droid.github.io/spin-roguelike/
 
+**Install on Android:** Download the [debug APK](../../releases/download/android-latest/spin-roguelike-debug.apk), open it, and allow installs from unknown sources for the app that opened it when Android prompts you.
+
 Built with Godot 4.7 (GDScript), exported to the web by GitHub Actions.
 
 ## How this project is made
