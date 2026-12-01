@@ -34,6 +34,7 @@ func run() -> void:
 	test_draft_badges()
 	test_cores_and_meta()
 	test_game_feel_and_pools()
+	test_aim_markers()
 	test_onboarding_and_end_cores()
 	test_balance()
 	test_multi_core_balance()
@@ -46,6 +47,15 @@ func expect(condition: bool, message: String) -> void:
 	if not condition:
 		failures += 1
 		printerr("FAIL: ", message)
+
+func expect_frozen_ticks(sim: Sim, count: int, action: String) -> void:
+	var tick := sim.ticks
+	var rpm := sim.rpm
+	for index in count:
+		sim.frame(DT)
+		expect(sim.ticks == tick and sim.rpm == rpm, "%s freezes tick %d" % [action, index + 1])
+	sim.frame(DT)
+	expect(sim.ticks == tick + 1, "%s resumes after %d frozen ticks" % [action, count])
 
 func fresh() -> Sim:
 	var sim := Sim.new(42)
@@ -129,10 +139,7 @@ func test_parry() -> void:
 	sim.clash(saw)
 	expect(sim.parries == 1 and sim.rpm == 4400.0 and sim.parry_cd == 0.20, "active clash grants 900 RPM and cuts cooldown")
 	expect(saw.velocity.is_equal_approx(Vector2(620, 0)) and sim.velocity.is_equal_approx(Vector2(-260, 0)), "parry knocks both tops apart")
-	var tick := sim.ticks
-	for index in 3:
-		sim.frame(DT)
-	expect(sim.hitstop == 0.0 and sim.ticks == tick and sim.rpm == 4400.0, "50 ms hit-stop freezes the clock and drain")
+	expect_frozen_ticks(sim, 3, "standard Spark-Parry")
 
 	for elapsed in [0.06, 0.06001]:
 		sim = fresh()
@@ -743,8 +750,9 @@ func test_boss_mechanics() -> void:
 	expect(boss.hp == 13945.0 and sim.rpm == 0.0 and sim.phase == T.Phase.PLAY, "armed ring blocks body damage and leaves lethal grace")
 	sim.sim_time = T.PARRY_GRACE
 	sim.tap()
-	expect(sim.rpm == 1800.0 and sim.hitstop == 0.07 and boss.saw_ring_down == 3.2
+	expect(sim.rpm == 1800.0 and sim.hitstop == T.BOSS_HIT_STOP and boss.saw_ring_down == 3.2
 		and sim.velocity.x == -420.0 and sim.weapon_reward_time == 0.75, "grace Spark-Parry breaks the ring and recovers spin")
+	expect_frozen_ticks(sim, 4, "boss Spark-Parry")
 	var hp := boss.hp
 	sim.hurt(boss, 100.0, T.Weapon.CLEAVER)
 	expect(is_equal_approx(boss.hp, hp - 130.0), "exposed Goliath is vulnerable to all damage")
@@ -1009,8 +1017,8 @@ func test_game_feel_and_pools() -> void:
 	sim.enemies.append(saw)
 	sim.velocity = Vector2.RIGHT * 800.0
 	sim.clash(saw)
-	expect(sim.kills == 2 and is_equal_approx(sim.hitstop, T.HEAVY_SLAM_HIT_STOP),
-		"Crimson Saw-Top core-slam kill triggers 0.035 s heavy hitstop")
+	expect(sim.kills == 2, "core slam kills the Crimson Saw-Top")
+	expect_frozen_ticks(sim, 2, "Crimson Saw-Top core-slam kill")
 
 	sim = fresh()
 	sim.start_boss()
@@ -1019,7 +1027,7 @@ func test_game_feel_and_pools() -> void:
 	regent.position = T.CENTER + Vector2(80, 0)
 	sim.velocity = Vector2.RIGHT * 700.0
 	sim.clash(regent)
-	expect(is_equal_approx(sim.hitstop, T.HEAVY_SLAM_HIT_STOP), "exposed Boss core slam triggers 0.035 s hitstop")
+	expect_frozen_ticks(sim, 2, "exposed Boss core slam")
 
 	var game := Main.instantiate()
 	root.add_child(game)
@@ -1066,6 +1074,33 @@ func test_game_feel_and_pools() -> void:
 	game.sim.hurt(low_pot, 20.0)
 	game.refresh(0.01)
 	expect(game.hud.launch_label.text == "LAUNCH READY!", "kill while launch cooling flashes LAUNCH READY!")
+	game.free()
+
+func test_aim_markers() -> void:
+	var game := Main.instantiate()
+	root.add_child(game)
+	game.gesture.press(0, Vector2.ZERO, 0.0)
+	game.gesture.drag(0, Vector2(40, 0))
+	game.refresh(DT)
+	var chevrons: Array[Sprite2D] = game.art.chevrons
+	var short_scale := chevrons[0].scale.x
+	expect(chevrons.size() == 4, "pull aim shows four markers")
+	game.gesture.drag(0, Vector2(200, 0))
+	game.refresh(DT)
+	for marker in chevrons:
+		var texture := marker.texture as AtlasTexture
+		var pixels := texture.atlas.get_image().get_region(Rect2i(texture.region))
+		var has_gold := false
+		for y in pixels.get_height():
+			for x in pixels.get_width():
+				var color := pixels.get_pixel(x, y) * marker.modulate
+				if color.a > 0.9 and color.r > 0.7 and color.r > color.g and color.g > color.b:
+					has_gold = true
+					break
+			if has_gold:
+				break
+		expect(marker.visible and marker.scale.x > short_scale and has_gold,
+			"full pull enlarges the marker and its modulated texture contains gold")
 	game.free()
 
 func test_onboarding_and_end_cores() -> void:
