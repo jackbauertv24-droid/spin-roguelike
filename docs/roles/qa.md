@@ -39,3 +39,10 @@
 - The full T23 progression reached 3/3 bosses and the clear screen. Separate captures documented the Regent summoning and a 1,200 RPM parry, Goliath's exposed core, and Gemini's linked, severed, and Unbound phases. Inspect the actual frames before citing a damage, descent, or restart label. Screencast frames can lag a touch action, especially when the arena is paused.
 - Use a regular run for Share Card and Copy Challenge Link. Grant clipboard access in one fresh context and explicitly deny writes in another. Check the clipboard value after success, then check the focused selection and Close behavior in the denied context. A rejecting Web Share stub tests the denied response and file handoff. Native share-sheet behavior requires a browser and platform that support it.
 - T23 confirmed that the denied clipboard panel closes and Save PNG remains usable. The instruction to select Copy stayed visible after the panel closed.
+
+## T29 live M5 QA
+
+- Verify the deployed pack stamp against the merge time and revision before running hooks. When direct browser access is unavailable, the published CI storyboard can document the served export if its recorded stamp matches the live pack. Record that the input ran against the CI export before deploy.
+- Use a fresh regular browser session for onboarding persistence and Core unlocks. Capture the first draft, read `deadspin_meta_v1` after the pick, then reload before the idle launch nudge can appear. A same-page Spin Again only proves restart.
+- Use `qa_unlock=1` for selector and sprite-swap probes, a regular `core=glass` challenge for RPM and share checks, and `qa_bowl=3&qa_god=1&qa_fps=1` for pool coverage. Capture closely spaced frames for the pull, refund, and parry effects. Inspect each frame before attributing an outcome to a logged touch.
+- Measure the served pack, shell, icons, and both audio worklets together. Record the stock WASM separately and measure the source PNGs at the deployed revision.
