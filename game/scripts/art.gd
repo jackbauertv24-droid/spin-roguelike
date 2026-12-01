@@ -29,6 +29,7 @@ const WEAPONS := ["res://assets/weapons/weapon_bone_scythe.png",
 	"res://assets/weapons/weapon_saw_chakram.png", "res://assets/weapons/weapon_hellfire_mortar.png",
 	"res://assets/weapons/weapon_dynamo_thruster.png"]
 const AIM := "res://assets/vfx/vfx_aim_chevron.png"
+const AIM_MARKER := "res://assets/vfx/vfx_aim_chevron_neutral.png"
 const AURA := "res://assets/vfx/vfx_overdrive_aura.png"
 const PARRY := "res://assets/vfx/vfx_parry_ring.png"
 const SPARK := "res://assets/vfx/vfx_spark_burst.png"
@@ -79,7 +80,7 @@ var shake_px := 0.0
 var shake_clock := 0.0
 
 func _ready() -> void:
-	var all_paths := [BACKDROP, SAW_RING, TETHER, AIM, AURA, PARRY, SPARK, SHARD, LIGHTNING,
+	var all_paths := [BACKDROP, SAW_RING, TETHER, AIM, AIM_MARKER, AURA, PARRY, SPARK, SHARD, LIGHTNING,
 		COLLAR, ARC, NOVA, FLAME, CHAKRAM, SHELL] + CORES + HINTS + ENEMIES + WEAPONS + BOWLS + HAZARDS
 	for path in all_paths:
 		texture(path)
@@ -231,7 +232,7 @@ func reset(sim: Sim) -> void:
 		core_sprite.scale = T.CORE_SIZE / core_sprite.texture.get_size()
 	top.add_child(core_sprite)
 	for index in T.AIM_COUNT:
-		chevrons.append(sprite(dynamic, AIM, 6, Vector2.ZERO, T.AIM_SIZE))
+		chevrons.append(sprite(dynamic, AIM_MARKER, 6, Vector2.ZERO, T.AIM_SIZE))
 	sim.impact.connect(spark)
 	sim.enemy_damaged.connect(on_enemy_damaged)
 	sim.shattered.connect(shatter)
@@ -411,7 +412,7 @@ func sync(sim: Sim, input: InputState, dt: float, topple_progress: float) -> voi
 		if flash:
 			item.modulate = Color(1.0, 0.18, 0.18)
 		elif sim.launch_cd > 0.0:
-			item.modulate = Color(1.0, 1.0, 1.0, T.AIM_DIM)
+			item.modulate = Color(Color("#2ce8f5"), T.AIM_DIM)
 		else:
 			item.modulate = chevron_tint
 	if sim.phase != T.Phase.PLAY:
