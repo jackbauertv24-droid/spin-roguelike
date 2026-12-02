@@ -14,6 +14,7 @@ var run_day := ""
 var run_serial := 0
 var query_override := ""
 var meta := RunSeed.default_meta()
+var qa_hazards_seen: Array = []
 var equipped_core := T.Core.BRASS
 var core_chosen_in_session := false
 var had_url_core := false
@@ -160,6 +161,13 @@ func refresh(delta: float) -> void:
 	var end_was_hidden := not hud.end_screen.visible
 	art.sync(sim, gesture, delta, squash)
 	hud.sync(sim, delta, end_guard, art)
+	var regular_hints := int(qa_options.hints) == -1 and not sim.qa_run
+	var seen: Array = meta.hazards_seen if regular_hints else qa_hazards_seen
+	var shown_hazard := hud.sync_hazard_hint(sim, art, delta, seen)
+	if shown_hazard != Hud.NO_TARGET:
+		seen.append(shown_hazard)
+		if regular_hints:
+			save_meta()
 	if sim.phase == T.Phase.END and end_was_hidden and hud.end_screen.visible:
 		hud.update_end_cores(effective_unlocked(), equipped_core, newly_unlocked_cores, art, -1)
 	if sim.phase == T.Phase.END and not card_requested:

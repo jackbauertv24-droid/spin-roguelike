@@ -99,7 +99,7 @@ static func parse_qa(query: String) -> Dictionary:
 	}
 
 static func default_meta() -> Dictionary:
-	return {"version": 1, "unlocked": [0], "selected": 0, "hints_done": false}
+	return {"version": 1, "unlocked": [0], "selected": 0, "hints_done": false, "hazards_seen": []}
 
 static func sanitize_meta(data: Variant) -> Dictionary:
 	var base := default_meta()
@@ -122,7 +122,16 @@ static func sanitize_meta(data: Variant) -> Dictionary:
 			selected = candidate
 	var raw_hints = data.get("hints_done", false)
 	var hints_done: bool = bool(raw_hints) if typeof(raw_hints) == TYPE_BOOL else false
-	return {"version": 1, "unlocked": unlocked, "selected": selected, "hints_done": hints_done}
+	var hazards_seen: Array[int] = []
+	var raw_seen = data.get("hazards_seen", [])
+	if raw_seen is Array:
+		for item in raw_seen:
+			if (typeof(item) == TYPE_INT or typeof(item) == TYPE_FLOAT) and item >= 0 and item < T.HAZARD_HINTS.size():
+				var kind := int(item)
+				if float(kind) == float(item) and not hazards_seen.has(kind):
+					hazards_seen.append(kind)
+	return {"version": 1, "unlocked": unlocked, "selected": selected,
+		"hints_done": hints_done, "hazards_seen": hazards_seen}
 
 static func parse_meta(raw: String) -> Dictionary:
 	if raw.strip_edges().is_empty():
@@ -139,6 +148,7 @@ static func serialize_meta(state: Dictionary) -> String:
 		"unlocked": clean.unlocked,
 		"selected": clean.selected,
 		"hints_done": clean.hints_done,
+		"hazards_seen": clean.hazards_seen,
 	})
 
 static func evaluate_unlocks(state: Dictionary, peak_rpm: float, kills: int,

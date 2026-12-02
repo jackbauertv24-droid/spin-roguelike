@@ -49,6 +49,7 @@ var shared_atlas: ImageTexture
 var atlas_count := 0
 var backdrop: Sprite2D
 var bowl: Sprite2D
+var drain_pull: Sprite2D
 var hazard_sprites: Array[Sprite2D] = []
 var rendered_bowl := -1
 var saw_ring: Sprite2D
@@ -242,7 +243,10 @@ func reset(sim: Sim) -> void:
 	for index in 2:
 		target_brackets.append(sprite(dynamic, AIM_MARKER, 5, Vector2.ZERO))
 	aim_spark = sprite(dynamic, SPARK, 6, Vector2.ZERO, Vector2(26, 26))
+	drain_pull = sprite(dynamic, AIM_MARKER, 6, Vector2.ZERO)
 	player_marker = make_player_marker()
+	sim.hazard_spin_loss.connect(func(point: Vector2) -> void:
+		floating_label(point + Vector2.UP * 22.0, "-RPM", Color("#ff625e"), 26))
 	sim.impact.connect(spark)
 	sim.enemy_damaged.connect(on_enemy_damaged)
 	sim.shattered.connect(shatter)
@@ -770,11 +774,21 @@ func sync_arena(sim: Sim) -> void:
 			var layer := 2 if kind == T.Hazard.PILLAR else -3
 			hazard_sprites.append(sprite(dynamic, HAZARDS[kind], layer, hazard.position,
 				Vector2.ONE * T.HAZARD_SIZE[kind]))
+	drain_pull.hide()
+	var closest_pull := INF
 	for index in hazard_sprites.size():
 		var item := hazard_sprites[index]
 		var hazard := sim.hazards[index]
 		if hazard.kind == T.Hazard.MAGNET:
 			item.rotation = -sim.sim_time * 1.8
+			if sim.phase == T.Phase.PLAY and hazard.get("pulling", false):
+				var to_drain: Vector2 = hazard.position - sim.position
+				if to_drain.length_squared() < closest_pull:
+					closest_pull = to_drain.length_squared()
+					var direction := to_drain.normalized()
+					var offset := minf(to_drain.length() * 0.75, T.PLAYER_RADIUS + 18.0)
+					place_chevron(drain_pull, sim.position + direction * offset, direction,
+						Color("#ff9f78"), Vector2(24, 24))
 		elif hazard.kind == T.Hazard.PILLAR and item.texture != null:
 			item.scale = Vector2.ONE * T.HAZARD_SIZE[hazard.kind] / item.texture.get_size()
 			if hazard.pulse > 0.0:
