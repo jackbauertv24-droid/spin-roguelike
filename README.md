@@ -13,7 +13,7 @@ Built with Godot 4.7 (GDScript), exported to the web by GitHub Actions.
 ## How this project is made
 This game is also an experiment in running several AI coding agents as one team, each in its own role:
 a coordinator, a designer, an artist and an engineer. The playbook, with everything learned so far, is in
-[WORKFLOW.md](WORKFLOW.md). Progress is tracked in [TASKS.md](TASKS.md); each task leaves a report in
+[WORKFLOW.md](WORKFLOW.md). The distilled, reusable lessons are in [MANUAL.md](MANUAL.md). Progress is tracked in [TASKS.md](TASKS.md); each task leaves a report in
 [reports/](reports/).
 
 ## Layout
