@@ -15,15 +15,18 @@ The T40 policies and seeds 1–40 are unchanged. The benchmark uses the Brass Co
 | --- | ---: | ---: |
 | Bone Regent HP | 4,800 | 2,100 |
 | Regent damage multiplier on a successful Spark-Parry | 1.50× | 2.00× |
+| Regent RPM reward on a successful Spark-Parry | 1,200 | 2,000 |
 | Regent contact loss | 550 RPM | 550 RPM |
 
 | Bot | Wins before | Wins after | Mean kill time before | Mean kill time after | Mean arrival RPM |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Novice | 0/40 (0.0%) | 13/40 (32.5%) | — | 10.65 s | 6,531 |
-| Average | 3/40 (7.5%) | 29/40 (72.5%) | 23.58 s | 10.37 s | 6,621 |
-| Skilled | 15/40 (37.5%) | 39/40 (97.5%) | 22.89 s | 9.44 s | 6,697 |
+| Average | 3/40 (7.5%) | 31/40 (77.5%) | 23.58 s | 10.31 s | 6,621 |
+| Skilled | 15/40 (37.5%) | 40/40 (100.0%) | 22.89 s | 8.72 s | 6,697 |
 
 The suite asserts an average clear rate of 70–85% and a novice clear rate of 25–40%. These are scripted-policy measurements on the calibration seeds.
+
+The first CI run measured 27/40 average clears at the original 1,200 RPM reward, below the 28-clear minimum. The 2,000 RPM reward applies to the real Regent. The outcomes in the table use the standard local runtime. With Ubuntu 26.04 runtime libraries, the revised benchmark produced 30/40 average clears (75.0%) and 12/40 novice clears (30.0%).
 
 ## Verification
 

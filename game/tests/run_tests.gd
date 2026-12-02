@@ -898,7 +898,8 @@ func test_qa_hooks() -> void:
 		expect(sim.rpm == 100.0 and sim.recent_loss == 0.0 and not sim.boss_grace_pending,
 			"QA god mode protects against passive drain and lethal contact")
 		sim.tap()
-		expect(sim.rpm == 100.0 + T.BOSS_PARRY_GAIN, "QA god mode preserves the parry reward without refunding damage")
+		var expected_gain := T.REGENT_PARRY_GAIN if bowl == 1 else T.BOSS_PARRY_GAIN
+		expect(sim.rpm == 100.0 + expected_gain, "QA god mode preserves the parry reward without refunding damage")
 	var horde := Sim.new(42)
 	horde.apply_qa(RunSeed.parse_qa("?qa_bowl=2"))
 	expect(horde.qa_run and not horde.qa_god and horde.wave == 1 and not horde.boss_active

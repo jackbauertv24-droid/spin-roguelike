@@ -456,11 +456,15 @@ func parry(enemy: Enemy, normal: Vector2, refund := 0.0, beam := false, ring_hit
 	parries += 1
 	var dynamo := weapons.find(T.Weapon.DYNAMO)
 	var bonus := float(T.DYNAMO_PARRY[socket_tier[dynamo] - 1]) if dynamo >= 0 else 0.0
-	var parry_gain := ((T.BOSS_PARRY_GAIN if boss else T.PARRY_GAIN) + bonus) * core_gain_mult()
+	var real_regent := not tutorial_mode and enemy != null and enemy.kind == T.Enemy.REGENT
+	var base_gain := T.BOSS_PARRY_GAIN if boss else T.PARRY_GAIN
+	if real_regent:
+		base_gain = T.REGENT_PARRY_GAIN
+	var parry_gain := (base_gain + bonus) * core_gain_mult()
 	change_rpm(refund + parry_gain)
 	velocity = -normal * maxf(velocity.length() * T.PARRY_RECOIL, T.BOSS_MIN_RECOIL if boss else T.PARRY_MIN_RECOIL)
 	var parry_damage_mult := T.BOSS_PARRY_DAMAGE_MULT if boss else 1.0
-	if not tutorial_mode and enemy != null and enemy.kind == T.Enemy.REGENT:
+	if real_regent:
 		parry_damage_mult = T.REGENT_PARRY_DAMAGE_MULT
 	var damage := roundf((T.PARRY_BASE + T.PARRY_RPM * rpm) * parry_damage_mult * float(T.CORE_PARRY_DMG[core]))
 	if beam:
