@@ -1,0 +1,20 @@
+{
+  "id": "T40",
+  "milestone": "M8",
+  "title": "Boss difficulty measurement: average-skill bot vs Bone Regent",
+  "agent": "codex",
+  "role": "engineer",
+  "session": "fresh",
+  "allowed": [
+    "game/tests/**",
+    "reports/T40-boss-balance.md",
+    "docs/roles/engineer.md"
+  ],
+  "deliverables": [
+    "reports/T40-boss-balance.md"
+  ],
+  "gates": [
+    "result-json",
+    "ci"
+  ]
+}

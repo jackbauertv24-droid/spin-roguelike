@@ -1,0 +1,29 @@
+{
+  "id": "T43",
+  "milestone": "M8",
+  "title": "M8 QA: tutorial completable, skip and replay work",
+  "agent": "agy",
+  "role": "qa",
+  "session": "fresh",
+  "deps": [
+    "T41"
+  ],
+  "allowed": [
+    "tools/playtest.mjs",
+    "reports/T43-m8-qa.md",
+    "docs/roles/qa.md"
+  ],
+  "deliverables": [
+    "reports/T43-m8-qa.md"
+  ],
+  "gates": [
+    "result-json"
+  ],
+  "qa": {
+    "report": "reports/T43-m8-qa.md",
+    "fixGates": [
+      "result-json",
+      "ci"
+    ]
+  }
+}

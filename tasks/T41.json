@@ -1,0 +1,25 @@
+{
+  "id": "T41",
+  "milestone": "M8",
+  "title": "M8 code: tutorial + Bone Regent tuning",
+  "agent": "codex",
+  "role": "engineer",
+  "session": "resume",
+  "deps": [
+    "T39",
+    "T40"
+  ],
+  "allowed": [
+    "game/**",
+    "tools/playtest.mjs",
+    "docs/roles/engineer.md",
+    "reports/T41-m8-code.md"
+  ],
+  "deliverables": [
+    "reports/T41-m8-code.md"
+  ],
+  "gates": [
+    "result-json",
+    "ci"
+  ]
+}

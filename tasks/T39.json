@@ -1,0 +1,36 @@
+{
+  "id": "T39",
+  "milestone": "M8",
+  "title": "M8 design: tutorial training bowl",
+  "agent": "agy",
+  "role": "designer",
+  "session": "fresh",
+  "allowed": [
+    "docs/design-m8.md",
+    "docs/roles/designer.md",
+    "reports/T39-m8-design.md"
+  ],
+  "deliverables": [
+    "docs/design-m8.md",
+    "reports/T39-m8-design.md"
+  ],
+  "gates": [
+    "doc-sections",
+    "result-json"
+  ],
+  "docSections": {
+    "docs/design-m8.md": [
+      "Owner feedback",
+      "Flow",
+      "Step 1",
+      "Step 2",
+      "Step 3",
+      "Step 4",
+      "Step 5",
+      "Skip and replay",
+      "Fresh-eyes questions",
+      "Out of M8",
+      "Acceptance"
+    ]
+  }
+}
