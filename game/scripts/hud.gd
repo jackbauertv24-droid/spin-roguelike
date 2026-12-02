@@ -346,9 +346,13 @@ func sync_hazard_hint(sim: Sim, art: Art, dt: float, seen: Array) -> int:
 				break
 	hazard_hint.visible = hazard_hint_time > 0.0
 	if hazard_hint.visible:
-		var point := art.to_global(hazard_hint_point + art.dynamic.position)
+		var point := get_global_transform().affine_inverse() * art.to_global(hazard_hint_point + art.dynamic.position)
 		hazard_hint.position = Vector2(clampf(point.x - hazard_hint.size.x * 0.5, 8.0,
-			T.CENTER.x * 2.0 - hazard_hint.size.x - 8.0), point.y)
+			T.VIEW.x - hazard_hint.size.x - 8.0), point.y)
+		if gain_label.visible:
+			var bounds := Rect2(gain_label.position, gain_label.size.max(gain_label.get_minimum_size()))
+			gain_label.position = Art.position_clear_of_hint(bounds, hazard_hint.get_rect())
+		art.keep_rpm_pops_clear(hazard_hint.get_global_rect())
 	return shown
 
 func sync(sim: Sim, dt: float, guard: float, art: Art) -> void:
