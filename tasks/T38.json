@@ -1,0 +1,19 @@
+{
+  "id": "T38",
+  "title": "Hazard labels must not overlap RPM pops",
+  "agent": "codex",
+  "role": "engineer",
+  "session": "resume",
+  "milestone": "M8",
+  "allowed": [
+    "game/**",
+    "reports/T38-label-overlap.md"
+  ],
+  "deliverables": [
+    "reports/T38-label-overlap.md"
+  ],
+  "gates": [
+    "result-json",
+    "ci"
+  ]
+}

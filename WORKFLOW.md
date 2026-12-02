@@ -204,6 +204,9 @@ assigning work. First observations (12-01):
 | 12-01 | **Keyword grading is brittle** ("knock out the red-and-white pieces" failed an "enemies" keyword). | Comprehension tests use multiple-choice questions graded exactly. |
 | 12-01 | **Owner feedback that changes a design stops in-flight work** (T33 was stopped 2 min in, design amended in T35, then rebuilt) instead of finishing the wrong build. Note: stop agents by PID; a pkill pattern can match the coordinator's own shell. | Stop, amend, re-queue. |
 
+| 12-02 | **The coordinator's brief can be wrong; the docs win.** I described the swirl as a "magnetic drain"; it is the oil slick. Codex followed the design doc and labelled it correctly. | Briefs point to the source doc instead of restating facts from memory. |
+| 12-02 | **A passing comprehension gate can hide a visible defect:** T37 passed, but its own screenshot showed the new hazard label overlapping a "+70 RPM" pop. Found only because the coordinator looked at the evidence. | Keep spot-checking evidence images; add text-overlap checks to QA. |
+
 ## 7. Open questions
 
 - Codex sprites are transparent and on-style (T03). Still open: does the style hold across a full set of ~15 images?
