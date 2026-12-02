@@ -1,0 +1,36 @@
+{
+  "id": "T45",
+  "title": "Fresh-eyes test of the tutorial storyboard (must pass)",
+  "agent": "codex",
+  "role": "fresh-eyes",
+  "isolated": true,
+  "expectFail": false,
+  "milestone": "M8",
+  "prepare": "exp=$(git -C \"$PIPE_HOME/repo\" rev-parse --short=7 HEAD); B=https://jackbauertv24-droid.github.io/spin-roguelike/playtest/tutorial; for i in $(seq 1 60); do s=$(curl -sf --max-time 30 $B/tutorial.json | grep -o '\"buildStamp\": *\"[^\"]*\"' | grep -o '[0-9a-f]\\{7\\}\"$' | tr -d '\"'); [ \"$s\" = \"$exp\" ] && break; sleep 30; done; i=0; for n in 01-smash 02-chain-launch-refill 03-parry-tap-now 04-parry-success 05-build 06-skulls-fuel 07-boss-parry 08-ready; do i=$((i+1)); curl -sf --max-time 60 -o shot$i.png $B/$n.png; done",
+  "rubric": {
+    "launch bar meaning": {
+      "field": "q1_launch_bar",
+      "equals": "A"
+    },
+    "when to parry": {
+      "field": "q2_when_parry",
+      "equals": "A"
+    },
+    "parry reward": {
+      "field": "q3_parry_reward",
+      "equals": "A"
+    },
+    "skulls are fuel": {
+      "field": "q4_skulls",
+      "equals": "A"
+    },
+    "objective": {
+      "field": "q5_objective",
+      "equals": "A"
+    }
+  },
+  "inputsNote": "8 tutorial storyboard frames, in order",
+  "deps": [
+    "T44"
+  ]
+}

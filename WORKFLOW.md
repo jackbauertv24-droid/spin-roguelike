@@ -207,6 +207,9 @@ assigning work. First observations (12-01):
 | 12-02 | **The coordinator's brief can be wrong; the docs win.** I described the swirl as a "magnetic drain"; it is the oil slick. Codex followed the design doc and labelled it correctly. | Briefs point to the source doc instead of restating facts from memory. |
 | 12-02 | **A passing comprehension gate can hide a visible defect:** T37 passed, but its own screenshot showed the new hazard label overlapping a "+70 RPM" pop. Found only because the coordinator looked at the evidence. | Keep spot-checking evidence images; add text-overlap checks to QA. |
 
+| 12-02 | **A fresh-eyes test is only as good as its inputs:** T42 judged the normal-run storyboard (no tutorial lessons in it) and got frames in file-listing order (the "first" frame was the end screen). | Inputs are produced for the purpose (a tutorial storyboard, one frame per lesson) and fetched by explicit ordered names. |
+| 12-02 | **One retry can be too few when a fix exposes a second, unrelated failure** (T41: balance fixed, then a smoke error from a test-only JS hook). Escalation worked: ~20 lines read, follow-up added to the brief, same session and worktree resumed. | Keep escalation cheap: append a coordinator follow-up to the brief and rerun the task (worktree reused). |
+
 ## 7. Open questions
 
 - Codex sprites are transparent and on-style (T03). Still open: does the style hold across a full set of ~15 images?

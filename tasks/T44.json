@@ -1,0 +1,20 @@
+{
+  "id": "T44",
+  "milestone": "M8",
+  "title": "Tutorial storyboard in CI (one frame per lesson)",
+  "agent": "codex",
+  "role": "engineer",
+  "session": "resume",
+  "allowed": [
+    "tools/playtest.mjs",
+    ".github/workflows/web.yml",
+    "reports/T44-tutorial-storyboard.md"
+  ],
+  "deliverables": [
+    "reports/T44-tutorial-storyboard.md"
+  ],
+  "gates": [
+    "result-json",
+    "ci"
+  ]
+}
