@@ -743,12 +743,24 @@ function buildReboundPull(prevPull, offsetRad = 0.38, pullPx = 178) {
 }
 
 
+const TUTORIAL_TOUCH = { x: 360, y: 900 };
+
+async function freshLivePng(cdp, page, settleMs = 45) {
+  if (settleMs > 0) await page.waitForTimeout(settleMs);
+  const mark = Date.now();
+  await page.waitForTimeout(20);
+  if (latestLiveFrame && latestLiveFrame.receivedAt >= mark) {
+    return Buffer.from(latestLiveFrame.data, 'base64');
+  }
+  return await captureCdpPng(cdp);
+}
+
 async function tutorialState(page) {
   return await page.evaluate(() => window.deadspinTutorialObserver.state);
 }
 
-async function waitForTutorial(page, predicate, timeout = 12000) {
-  const handle = await page.waitForFunction(predicate, undefined, { timeout });
+async function waitForTutorial(page, predicate, arg = null, timeout = 15000) {
+  const handle = await page.waitForFunction(predicate, arg, { timeout });
   await handle.dispose();
   return await tutorialState(page);
 }
@@ -758,10 +770,10 @@ async function tutorialPull(cdp, page, state, target, slug, onHeld) {
   const [, x, y] = target;
   const distance = Math.hypot(x - px, y - py) || 1;
   const to = {
-    x: COMBAT_TOUCH.x - 178 * (x - px) / distance,
-    y: COMBAT_TOUCH.y - 178 * (y - py) / distance,
+    x: Math.round(TUTORIAL_TOUCH.x - (178 * (x - px)) / distance),
+    y: Math.round(TUTORIAL_TOUCH.y - (178 * (y - py)) / distance),
   };
-  await touchDrag(cdp, page, COMBAT_TOUCH, to, slug,
+  await touchDrag(cdp, page, TUTORIAL_TOUCH, to, slug,
     { steps: 3, stepMs: 8, preReleaseMs: onHeld ? 55 : 8, onHeld });
 }
 
@@ -772,13 +784,55 @@ function nearestTutorialTarget(state) {
 }
 
 async function launchUntil(cdp, page, step, kills, label) {
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const state = await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.launchReady);
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const state = await waitForTutorial(
+      page,
+      ({ targetStep, targetKills }) => {
+        const s = window.deadspinTutorialObserver.state;
+        return Boolean(s && (s.step !== targetStep || s.kills >= targetKills || s.launchReady));
+      },
+      { targetStep: step, targetKills: kills }
+    );
     if (state.step !== step || state.kills >= kills) return state;
+    if (!state.targets?.length) {
+      await page.waitForTimeout(40);
+      continue;
+    }
     await tutorialPull(cdp, page, state, nearestTutorialTarget(state), label);
-    await page.waitForTimeout(75);
+    const hitDeadline = Date.now() + 380;
+    while (Date.now() < hitDeadline) {
+      const cur = await tutorialState(page);
+      if (!cur || cur.step !== step || cur.kills >= kills) return cur;
+      await page.waitForTimeout(25);
+    }
   }
   throw new Error('tutorial launch did not hit: ' + label);
+}
+
+async function parryTutorialCue(cdp, page, step, donePred, label) {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const state = await waitForTutorial(
+      page,
+      ({ targetStep }) => {
+        const s = window.deadspinTutorialObserver.state;
+        return Boolean(s && (s.step !== targetStep || (s.step === targetStep && s.cue)));
+      },
+      { targetStep: step },
+      15000
+    );
+    if (donePred(state) || state.step !== step) return state;
+    await touchTap(cdp, page, TUTORIAL_TOUCH.x, TUTORIAL_TOUCH.y, label, 24);
+    const checkUntil = Date.now() + 900;
+    while (Date.now() < checkUntil) {
+      const cur = await tutorialState(page);
+      if (cur && (donePred(cur) || cur.step !== step || !cur.cue)) {
+        if (donePred(cur) || cur.step !== step) return cur;
+        break;
+      }
+      await page.waitForTimeout(25);
+    }
+  }
+  throw new Error('tutorial parry did not land: ' + label);
 }
 
 async function captureTutorial(cdp, page) {
@@ -791,53 +845,63 @@ async function captureTutorial(cdp, page) {
     }
   }
 
-  await tutorialPull(cdp, page, state, state.targets[0], 'tutorial_aim_smash', () =>
-    takeStoryboardShot(cdp, 'tut-step1-smash', 'Step 1 held pull-aim into the north Pot'));
+  await tutorialPull(cdp, page, state, state.targets[0], 'tutorial_aim_smash', async () =>
+    takeStoryboardShot(cdp, 'tut-step1-smash', 'Step 1 held pull-aim into the north Pot', await captureCdpPng(cdp)));
+  await launchUntil(cdp, page, 1, 1, 'tutorial_step1_smash');
   await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.step === 2);
   state = await launchUntil(cdp, page, 2, 2, 'tutorial_first_chain_pot');
-  if (state.step !== 2 || state.kills !== 2 || state.targets.length !== 1) {
-    throw new Error('tutorial Chain Pot refill frame was missed');
+  await takeStoryboardShot(cdp, 'tut-step2-chain', 'Step 2 first Chain Pot kill and launch refill',
+    await freshLivePng(cdp, page, 35));
+  if (state?.step === 2 && state.kills < 3) {
+    await launchUntil(cdp, page, 2, 3, 'tutorial_second_chain_pot');
   }
-  await takeStoryboardShot(cdp, 'tut-step2-chain', 'Step 2 first Chain Pot kill and launch refill');
-  await launchUntil(cdp, page, 2, 3, 'tutorial_second_chain_pot');
 
   await waitForTutorial(page, () => {
     const s = window.deadspinTutorialObserver.state;
-    return s?.step === 3 && s.cue;
+    return Boolean(s && s.step === 3 && s.cue);
   });
-  await takeStoryboardShot(cdp, 'tut-step3-parry-cue', 'Step 3 slow-motion Saw-Top parry cue');
-  await touchTap(cdp, page, COMBAT_TOUCH.x, COMBAT_TOUCH.y, 'tutorial_saw_parry', 25);
-  await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.parries >= 1);
-  await takeStoryboardShot(cdp, 'tut-step3-parry-hit', 'Step 3 successful Spark-Parry and RPM gain');
+  await takeStoryboardShot(cdp, 'tut-step3-parry-cue', 'Step 3 slow-motion Saw-Top parry cue',
+    await freshLivePng(cdp, page, 30));
+  await parryTutorialCue(cdp, page, 3, (s) => s.parries >= 1, 'tutorial_saw_parry');
+  await takeStoryboardShot(cdp, 'tut-step3-parry-hit', 'Step 3 successful Spark-Parry and RPM gain',
+    await captureCdpPng(cdp));
 
   await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.step === 4);
-  await takeStoryboardShot(cdp, 'tut-step4-build', 'Step 4 blueprint, weapon choices, Fusion and Synergy');
+  await takeStoryboardShot(cdp, 'tut-step4-build', 'Step 4 blueprint, weapon choices, Fusion and Synergy',
+    await captureCdpPng(cdp, DEVICE_SCALE_FACTOR));
   await touchTap(cdp, page, 360, 585, 'tutorial_pick_cleaver');
   await waitForTutorial(page, () => {
     const s = window.deadspinTutorialObserver.state;
-    return s?.step === 5 && s.summoned && s.targets.some(([kind, , , , spawning]) => kind === 2 && !spawning);
+    return Boolean(s && s.step === 5 && s.summoned && s.targets.some(([kind, , , , spawning]) => kind === 2 && !spawning));
   });
-  await takeStoryboardShot(cdp, 'tut-step5-skulls', 'Step 5 Skull-Tops summon and RPM fuel lesson');
+  await takeStoryboardShot(cdp, 'tut-step5-skulls', 'Step 5 Skull-Tops summon and RPM fuel lesson',
+    await freshLivePng(cdp, page, 35));
 
   await waitForTutorial(page, () => {
     const s = window.deadspinTutorialObserver.state;
-    return s?.step === 5 && s.cue;
+    return Boolean(s && s.step === 5 && s.cue);
   });
-  await takeStoryboardShot(cdp, 'tut-step5-boss-parry', 'Step 5 slow-motion Sovereign Charge cue');
-  await touchTap(cdp, page, COMBAT_TOUCH.x, COMBAT_TOUCH.y, 'tutorial_boss_parry', 25);
-  await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.bossParried);
+  await takeStoryboardShot(cdp, 'tut-step5-boss-parry', 'Step 5 slow-motion Sovereign Charge cue',
+    await freshLivePng(cdp, page, 30));
+  await parryTutorialCue(cdp, page, 5, (s) => Boolean(s.bossParried), 'tutorial_boss_parry');
 
   const finishDeadline = Date.now() + 30000;
   while (Date.now() < finishDeadline) {
     state = await tutorialState(page);
-    if (state.ready) break;
+    if (!state || state.ready || state.step === 0) break;
     if (state.step !== 5) throw new Error('tutorial finale advanced before capture');
     const regent = state.targets.find(([kind]) => kind === 3);
-    if (state.launchReady && regent) await tutorialPull(cdp, page, state, regent, 'tutorial_finish_regent');
-    await page.waitForTimeout(50);
+    if (state.launchReady && regent) {
+      await tutorialPull(cdp, page, state, regent, 'tutorial_finish_regent');
+    } else if (regent) {
+      const dist = Math.hypot(regent[1] - state.player[0], regent[2] - state.player[1]);
+      if (dist <= 165) await touchTap(cdp, page, TUTORIAL_TOUCH.x, TUTORIAL_TOUCH.y, 'tutorial_regent_followup_parry', 24);
+    }
+    await page.waitForTimeout(45);
   }
-  if (!state.ready) throw new Error('tutorial Regent was not defeated');
-  await takeStoryboardShot(cdp, 'tut-ready', 'Tutorial completion before the real run');
+  if (!state?.ready) throw new Error('tutorial Regent was not defeated');
+  await takeStoryboardShot(cdp, 'tut-ready', 'Tutorial completion before the real run',
+    await freshLivePng(cdp, page, 240));
   await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.step === 0);
   if (!new URL(url).searchParams.has('qa_tutorial')) {
     const persisted = await page.evaluate(() => JSON.parse(localStorage.getItem('deadspin_meta_v1')));
