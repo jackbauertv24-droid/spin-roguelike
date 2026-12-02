@@ -379,7 +379,7 @@ func sync(sim: Sim, input: InputState, dt: float, topple_progress: float) -> voi
 			item.scale = T.ENEMY_SIZE[enemy.kind] / item.texture.get_size() * growth
 		if hit_flash.has(enemy):
 			item.modulate = T.HIT_FLASH_TINT
-		elif enemy.telegraphing():
+		elif enemy.telegraphing() or (sim.tutorial_cue and enemy == sim.tutorial_target):
 			item.modulate = Color(1.0, 0.32, 0.32)
 		else:
 			item.modulate = Color.WHITE
@@ -453,8 +453,15 @@ func make_player_marker() -> Node2D:
 func sync_cues(sim: Sim, input: InputState, dt: float) -> void:
 	var playing := sim.phase == T.Phase.PLAY
 	player_marker.position = top.position
-	player_marker.modulate.a = clampf((T.GUIDE_MARKER_HOLD + T.GUIDE_MARKER_FADE - sim.sim_time) / T.GUIDE_MARKER_FADE, 0.0, 1.0)
-	player_marker.visible = playing and sim.opening_assist and player_marker.modulate.a > 0.0
+	if sim.tutorial_mode:
+		if sim.tutorial_step == 1:
+			player_marker.modulate.a = 1.0
+		else:
+			player_marker.modulate.a = maxf(0.0, player_marker.modulate.a - dt / 0.5)
+		player_marker.visible = playing and player_marker.modulate.a > 0.0
+	else:
+		player_marker.modulate.a = clampf((T.GUIDE_MARKER_HOLD + T.GUIDE_MARKER_FADE - sim.sim_time) / T.GUIDE_MARKER_FADE, 0.0, 1.0)
+		player_marker.visible = playing and sim.opening_assist and player_marker.modulate.a > 0.0
 	highlighted = sim.target_enemy(highlighted)
 	var aiming := playing and input.aiming()
 	var flash := playing and aim_flash > 0.0 and not aiming
@@ -467,12 +474,12 @@ func sync_cues(sim: Sim, input: InputState, dt: float) -> void:
 	for item in chevrons:
 		item.hide()
 	aim_spark.hide()
-	if aiming and sim.launch_cd <= 0.0:
+	if aiming and sim.launch_cd <= 0.0 and not sim.tutorial_launch_locked():
 		preview = sim.forecast(direction, pull)
 		draw_aim_path(preview, tint, marker_scale)
 	elif flash or aiming:
 		var step := T.AIM_STEP if flash else lerpf(T.AIM_STEP_MIN, T.AIM_STEP_MAX, pull)
-		var cue_tint := Color(1.0, 0.18, 0.18) if flash else Color(Color("#2ce8f5"), T.AIM_DIM)
+		var cue_tint := Color(1.0, 0.18, 0.18) if flash and not sim.tutorial_launch_locked() else Color(Color("#2ce8f5"), T.AIM_DIM)
 		for index in T.AIM_COUNT:
 			place_chevron(chevrons[index], sim.position + direction * (T.AIM_START + index * step),
 				direction, cue_tint, T.AIM_SIZE * (1.0 if flash else marker_scale))

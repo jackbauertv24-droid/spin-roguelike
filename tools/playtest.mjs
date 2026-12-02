@@ -742,6 +742,111 @@ function buildReboundPull(prevPull, offsetRad = 0.38, pullPx = 178) {
   };
 }
 
+
+async function tutorialState(page) {
+  return await page.evaluate(() => window.deadspinTutorialObserver.state);
+}
+
+async function waitForTutorial(page, predicate, timeout = 12000) {
+  const handle = await page.waitForFunction(predicate, undefined, { timeout });
+  await handle.dispose();
+  return await tutorialState(page);
+}
+
+async function tutorialPull(cdp, page, state, target, slug, onHeld) {
+  const [px, py] = state.player;
+  const [, x, y] = target;
+  const distance = Math.hypot(x - px, y - py) || 1;
+  const to = {
+    x: COMBAT_TOUCH.x - 178 * (x - px) / distance,
+    y: COMBAT_TOUCH.y - 178 * (y - py) / distance,
+  };
+  await touchDrag(cdp, page, COMBAT_TOUCH, to, slug,
+    { steps: 3, stepMs: 8, preReleaseMs: onHeld ? 55 : 8, onHeld });
+}
+
+function nearestTutorialTarget(state) {
+  const distance = ([, x, y]) => Math.hypot(x - state.player[0], y - state.player[1]);
+  return state.targets.reduce((nearest, target) =>
+    distance(target) < distance(nearest) ? target : nearest);
+}
+
+async function launchUntil(cdp, page, step, kills, label) {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const state = await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.launchReady);
+    if (state.step !== step || state.kills >= kills) return state;
+    await tutorialPull(cdp, page, state, nearestTutorialTarget(state), label);
+    await page.waitForTimeout(75);
+  }
+  throw new Error('tutorial launch did not hit: ' + label);
+}
+
+async function captureTutorial(cdp, page) {
+  let state = await waitForTutorial(page, () => window.deadspinTutorialObserver.state !== null);
+  if (state.step === 0) return;
+  if (!new URL(url).searchParams.has('qa_tutorial')) {
+    const persisted = await page.evaluate(() => JSON.parse(localStorage.getItem('deadspin_meta_v1')));
+    if (!persisted?.tutorial_seen || persisted?.tutorial_done) {
+      throw new Error('fresh tutorial boot did not record seen separately from completion');
+    }
+  }
+
+  await tutorialPull(cdp, page, state, state.targets[0], 'tutorial_aim_smash', () =>
+    takeStoryboardShot(cdp, 'tut-step1-smash', 'Step 1 held pull-aim into the north Pot'));
+  await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.step === 2);
+  state = await launchUntil(cdp, page, 2, 2, 'tutorial_first_chain_pot');
+  if (state.step !== 2 || state.kills !== 2 || state.targets.length !== 1) {
+    throw new Error('tutorial Chain Pot refill frame was missed');
+  }
+  await takeStoryboardShot(cdp, 'tut-step2-chain', 'Step 2 first Chain Pot kill and launch refill');
+  await launchUntil(cdp, page, 2, 3, 'tutorial_second_chain_pot');
+
+  await waitForTutorial(page, () => {
+    const s = window.deadspinTutorialObserver.state;
+    return s?.step === 3 && s.cue;
+  });
+  await takeStoryboardShot(cdp, 'tut-step3-parry-cue', 'Step 3 slow-motion Saw-Top parry cue');
+  await touchTap(cdp, page, COMBAT_TOUCH.x, COMBAT_TOUCH.y, 'tutorial_saw_parry', 25);
+  await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.parries >= 1);
+  await takeStoryboardShot(cdp, 'tut-step3-parry-hit', 'Step 3 successful Spark-Parry and RPM gain');
+
+  await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.step === 4);
+  await takeStoryboardShot(cdp, 'tut-step4-build', 'Step 4 blueprint, weapon choices, Fusion and Synergy');
+  await touchTap(cdp, page, 360, 585, 'tutorial_pick_cleaver');
+  await waitForTutorial(page, () => {
+    const s = window.deadspinTutorialObserver.state;
+    return s?.step === 5 && s.summoned && s.targets.some(([kind, , , , spawning]) => kind === 2 && !spawning);
+  });
+  await takeStoryboardShot(cdp, 'tut-step5-skulls', 'Step 5 Skull-Tops summon and RPM fuel lesson');
+
+  await waitForTutorial(page, () => {
+    const s = window.deadspinTutorialObserver.state;
+    return s?.step === 5 && s.cue;
+  });
+  await takeStoryboardShot(cdp, 'tut-step5-boss-parry', 'Step 5 slow-motion Sovereign Charge cue');
+  await touchTap(cdp, page, COMBAT_TOUCH.x, COMBAT_TOUCH.y, 'tutorial_boss_parry', 25);
+  await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.bossParried);
+
+  const finishDeadline = Date.now() + 30000;
+  while (Date.now() < finishDeadline) {
+    state = await tutorialState(page);
+    if (state.ready) break;
+    if (state.step !== 5) throw new Error('tutorial finale advanced before capture');
+    const regent = state.targets.find(([kind]) => kind === 3);
+    if (state.launchReady && regent) await tutorialPull(cdp, page, state, regent, 'tutorial_finish_regent');
+    await page.waitForTimeout(50);
+  }
+  if (!state.ready) throw new Error('tutorial Regent was not defeated');
+  await takeStoryboardShot(cdp, 'tut-ready', 'Tutorial completion before the real run');
+  await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.step === 0);
+  if (!new URL(url).searchParams.has('qa_tutorial')) {
+    const persisted = await page.evaluate(() => JSON.parse(localStorage.getItem('deadspin_meta_v1')));
+    if (!persisted?.tutorial_seen || !persisted?.tutorial_done || !persisted?.hints_done) {
+      throw new Error('tutorial completion was not persisted');
+    }
+  }
+}
+
 async function handleDraftIfOpen(cdp, page, frame, liveState, draftsState) {
   if (!liveState.isDraftModal) return false;
 
@@ -870,6 +975,12 @@ try {
     if (m.type() === 'error' || /^(ERROR|SCRIPT ERROR):/.test(t)) errors.push(t);
   });
 
+  await page.addInitScript(() => {
+    window.deadspinTutorialObserver = {
+      state: null,
+      update(json) { this.state = JSON.parse(json); },
+    };
+  });
   recordAction('navigate', { url });
   await page.goto(url, { waitUntil: 'load' });
 
@@ -891,12 +1002,13 @@ try {
     } else {
       const cdp = await page.context().newCDPSession(page);
       await startLiveFrames(cdp);
+      await captureTutorial(cdp, page);
 
       // 1. Screenshot at start of run (fast CDP capture keeps RPM near 3,500 for 1-shot Pot shatters).
       const shotStart = await takeStoryboardShot(cdp, 'start', 'Initial state after BUILD stamp');
       if (shotStart.info.timerText) lastObservedTimerText = shotStart.info.timerText;
 
-      // Keep the original first-three filenames while capturing the held shot and its impact.
+      // Keep the original real-run slugs while capturing the held shot and its impact.
       const initialPull = {
         from: { x: 360, y: 714 }, to: { x: 360, y: 894 },
       };

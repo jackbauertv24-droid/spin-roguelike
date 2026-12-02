@@ -32,6 +32,7 @@ func run() -> void:
 	test_new_weapons()
 	test_alloy_effects()
 	test_scene_flow()
+	test_tutorial()
 	test_share_fallback_status()
 	test_draft_badges()
 	test_cores_and_meta()
@@ -42,7 +43,12 @@ func run() -> void:
 	test_aim_markers()
 	test_onboarding_and_end_cores()
 	test_balance()
-	Balance.run_bowl_one()
+	var bowl_one_rates := Balance.run_bowl_one()
+	expect(Balance.BOWL_ONE_SEED_COUNT >= 30, "Bowl 1 difficulty runs at least 30 seeds")
+	expect(bowl_one_rates.average >= 0.70 and bowl_one_rates.average <= 0.85,
+		"average bot clears Bowl 1 on 70–85% of seeds")
+	expect(bowl_one_rates.novice >= 0.25 and bowl_one_rates.novice <= 0.40,
+		"novice bot clears Bowl 1 on 25–40% of seeds")
 	test_multi_core_balance()
 	test_idle_after_drafts()
 	print("T28 tests: %d checks, %d failures" % [checks, failures])
@@ -840,12 +846,12 @@ func test_seed_replay() -> void:
 	expect(first.draft_hand == replay.draft_hand, "same-seed reforges reproduce the same hand")
 
 func test_qa_hooks() -> void:
-	var defaults := {"bowl": 0, "boss": false, "god": false, "fps": false, "core": RunSeed.NO_CORE, "unlock": false, "hints": -1}
+	var defaults := {"bowl": 0, "boss": false, "god": false, "fps": false, "core": RunSeed.NO_CORE, "unlock": false, "hints": -1, "tutorial": -1}
 	expect(RunSeed.parse_qa("?seed=12") == defaults, "normal challenge URLs leave QA hooks off")
 	expect(RunSeed.parse_qa("?qa_phase=boss") == defaults, "boss phase requires a valid bowl")
 	var full_encoded := defaults.duplicate()
-	full_encoded.merge({"bowl": 2, "boss": true, "god": true, "fps": true, "core": T.Core.GLASS, "unlock": true, "hints": 1}, true)
-	expect(RunSeed.parse_qa("?qa_%62owl=%32&qa_phase=%62oss&qa_god=%31&qa_fps=%31&qa_core=%67lass&qa_unlock=%31&qa_hints=%31") ==
+	full_encoded.merge({"bowl": 2, "boss": true, "god": true, "fps": true, "core": T.Core.GLASS, "unlock": true, "hints": 1, "tutorial": 1}, true)
+	expect(RunSeed.parse_qa("?qa_%62owl=%32&qa_phase=%62oss&qa_god=%31&qa_fps=%31&qa_core=%67lass&qa_unlock=%31&qa_hints=%31&qa_%74utorial=%31") ==
 		full_encoded, "QA parameters accept percent encoding")
 	var dup_bowl := defaults.duplicate()
 	dup_bowl["god"] = true
@@ -910,7 +916,7 @@ func test_cores_and_meta() -> void:
 	expect(RunSeed.parse_meta("") == RunSeed.default_meta(), "empty meta returns default")
 	expect(RunSeed.parse_meta("{bad json") == RunSeed.default_meta(), "corrupt JSON meta returns default")
 	var roundtrip := RunSeed.parse_meta(RunSeed.serialize_meta({"version": 1, "unlocked": [3, 1], "selected": 3, "hints_done": true}))
-	expect(roundtrip == {"version": 1, "unlocked": [0, 1, 3], "selected": 3, "hints_done": true, "hazards_seen": []},
+	expect(roundtrip == {"version": 1, "unlocked": [0, 1, 3], "selected": 3, "hints_done": true, "hazards_seen": [], "tutorial_seen": false, "tutorial_done": false},
 		"meta serializer preserves unlocked cores, ensures Brass, and keeps valid selection")
 	var locked_sel := RunSeed.parse_meta('{"version":1,"unlocked":[0,1],"selected":2,"hints_done":false}')
 	expect(int(locked_sel.selected) == 0, "locked selection falls back to Brass")
@@ -1465,3 +1471,144 @@ func test_share_fallback_status() -> void:
 	var output := []
 	var code := OS.execute("node", [ProjectSettings.globalize_path("res://tests/result_share_test.mjs")], output, true)
 	expect(code == 0, "browser share helper Node suite passes: " + "".join(output).strip_edges())
+
+func test_tutorial() -> void:
+	var game := Main.instantiate()
+	root.add_child(game)
+	game.meta = RunSeed.default_meta()
+	game.restart(true)
+	var sim: Sim = game.sim
+	expect(sim.tutorial_mode and sim.tutorial_step == 1 and not game.hud.tutorial_skip.visible
+		and game.meta.tutorial_seen and not game.meta.tutorial_done, "fresh storage forces the tutorial and records seen")
+	expect(sim.core == T.Core.BRASS and sim.hazards.is_empty() and sim.weapons.count(Sim.NO_WEAPON) == 6,
+		"training uses Brass with no starter or hazards")
+	var pot := sim.enemies[0]
+	for frame in 2600:
+		game._physics_process(DT)
+	expect(sim.rpm == T.TUTORIAL_MIN_RPM and sim.tutorial_step == 1 and pot.position == Vector2(360, 380),
+		"idling reaches the spin floor and leaves the opening Pot stationary")
+	tutorial_shot(game, pot)
+	tutorial_wait(game, func() -> bool: return sim.tutorial_step == 2, 180)
+	expect(sim.tutorial_step == 2 and sim.kills == 1 and sim.enemies.size() == 2, "smash unlocks the two Chain Pots")
+	if sim.tutorial_step != 2:
+		game.free()
+		return
+	var first := sim.enemies[0]
+	if sim.position.distance_to(sim.enemies[1].position) < sim.position.distance_to(first.position):
+		first = sim.enemies[1]
+	tutorial_shot(game, first)
+	tutorial_wait(game, func() -> bool: return sim.kills == 2, 90)
+	expect(sim.kills == 2 and sim.launch_cd == 0.0 and game.hud.refund_flash == 0.65,
+		"first Chain Pot grants the full launch refund and extended feedback")
+	if sim.enemies.is_empty():
+		game.free()
+		return
+	tutorial_shot(game, sim.enemies[0])
+	tutorial_wait(game, func() -> bool: return sim.tutorial_step == 3, 180)
+	expect(sim.tutorial_step == 3 and not sim.launch(Vector2.UP, 1.0) and sim.weapons.count(Sim.NO_WEAPON) == 6,
+		"step 3 requires tapping and still has no weapon")
+	var whiffs := [0]
+	sim.parry_feedback.connect(func(result: StringName, _point: Vector2) -> void:
+		if result == &"whiff":
+			whiffs[0] += 1)
+	sim.tap()
+	tutorial_wait(game, func() -> bool: return sim.tutorial_cue, 220)
+	expect(sim.tutorial_cue and whiffs[0] == 1 and sim.tutorial_step == 3, "early tap whiffs and the next cue waits for cooldown")
+	var first_saw := sim.tutorial_target
+	var before := sim.sim_time
+	var spin := sim.rpm
+	game._physics_process(DT)
+	expect(is_equal_approx(sim.sim_time - before, DT * T.TUTORIAL_SLOWMO_SCALE) and sim.rpm == spin,
+		"the cue slows simulation and suspends passive drain")
+	tutorial_wait(game, func() -> bool: return sim.tutorial_target != first_saw, 220)
+	expect(sim.tutorial_step == 3 and sim.parries == 0 and sim.tutorial_target != first_saw, "missing the Saw retries instead of advancing")
+	tutorial_wait(game, func() -> bool: return sim.tutorial_cue, 220)
+	sim.tap()
+	tutorial_wait(game, func() -> bool: return sim.tutorial_step == 4, 220)
+	game.refresh(0.0)
+	expect(sim.tutorial_step == 4 and sim.parries == 1 and not sim.can_reforge()
+		and sim.draft_hand == [T.Weapon.SCYTHE, T.Weapon.CLEAVER, T.Weapon.TESLA]
+		and game.hud.tutorial_build.panel.visible and not game.hud.reforge_button.visible,
+		"real Spark-Parry unlocks the fixed one-pick training draft")
+	if sim.tutorial_step != 4:
+		game.free()
+		return
+	var socket := T.BLUEPRINT_CENTER + Sim.local_direction(5) * T.BLUEPRINT_RADIUS
+	touch(socket, true)
+	touch(socket, false)
+	touch(Vector2(360, 585), true)
+	touch(Vector2(360, 585), false)
+	game.refresh(0.0)
+	expect(sim.tutorial_step == 5 and sim.weapons[5] == T.Weapon.CLEAVER
+		and sim.tutorial_target.hp == T.TUTORIAL_REGENT_HP, "draft tap equips the selected socket and starts the mini-boss")
+	var regent := sim.tutorial_target
+	expect(not sim.hurt(regent, 9999.0) and regent.hp == T.TUTORIAL_REGENT_FLOOR, "mini-boss survives until its guided parry")
+	tutorial_wait(game, func() -> bool: return sim.tutorial_summoned_at > -INF, 100)
+	expect(sim.count_kind(T.Enemy.SKULL) == 3, "first decree summons three training Skull-Tops")
+	for enemy in sim.enemies:
+		if enemy.kind == T.Enemy.SKULL:
+			expect(enemy.hp == T.TUTORIAL_SKULL_HP, "tutorial Skull uses training HP")
+	tutorial_wait(game, func() -> bool: return sim.tutorial_cue, 360)
+	expect(sim.tutorial_cue and sim.tutorial_launch_locked(), "Sovereign Charge reaches the guided tap window")
+	tutorial_wait(game, func() -> bool: return not sim.tutorial_cue, 220)
+	expect(not sim.tutorial_cue and not sim.tutorial_boss_parried and not sim.tutorial_launch_locked(),
+		"missing the guided Regent restores speed and unlocks launch")
+	tutorial_wait(game, func() -> bool: return sim.tutorial_cue, 260)
+	tutorial_wait(game, func() -> bool: return sim.tutorial_clash_at > -INF, 100)
+	sim.tap()
+	tutorial_wait(game, func() -> bool: return sim.tutorial_boss_parried, 220)
+	expect(sim.tutorial_boss_parried and not sim.tutorial_cue, "guided boss parry uses real contact and lifts the HP gate")
+	if sim.enemies.has(regent):
+		sim.hurt(regent, 9999.0)
+		sim.resolve_boss_clear()
+	game._physics_process(DT)
+	game.refresh(0.0)
+	expect(sim.tutorial_ready_timer > 0.0 and game.meta.tutorial_done and game.meta.hints_done
+		and game.hud.goal_label.text == "YOU'RE READY!", "mini-boss kill starts the finale and records completion")
+	tutorial_wait(game, func() -> bool: return not game.sim.tutorial_mode, 110)
+	expect(not game.sim.tutorial_mode and game.sim.rpm == T.START_RPM and game.sim.hazards.size() == 3
+		and game.sim.weapons.count(Sim.NO_WEAPON) == 5, "finale starts a fresh standard Bowl 1")
+	game.restart(true)
+	expect(not game.sim.tutorial_mode, "completed players skip automatic training")
+	game.meta = RunSeed.default_meta()
+	game.meta.tutorial_seen = true
+	game.restart(true)
+	expect(game.hud.tutorial_skip.visible, "a returning incomplete player can skip")
+	touch(T.TUTORIAL_SKIP_RECT.get_center(), true)
+	touch(T.TUTORIAL_SKIP_RECT.get_center(), false)
+	expect(not game.sim.tutorial_mode and game.meta.tutorial_done and game.meta.hints_done, "skip persists completion")
+	game.sim.phase = T.Phase.END
+	game.refresh(0.0)
+	touch(T.END_TUTORIAL_RECT.get_center(), true)
+	touch(T.END_TUTORIAL_RECT.get_center(), false)
+	expect(game.sim.tutorial_step == 1 and game.hud.tutorial_skip.visible, "End Screen replays skippable training")
+	game.query_override = "?qa_tutorial=1"
+	game.restart(true)
+	expect(game.sim.tutorial_mode and game.hud.tutorial_skip.visible and not game.sim.qa_run, "QA forces skippable tutorial without marking gameplay QA")
+	game.meta = RunSeed.default_meta()
+	game.restart(true)
+	touch(T.TUTORIAL_SKIP_RECT.get_center(), true)
+	touch(T.TUTORIAL_SKIP_RECT.get_center(), false)
+	expect(not game.meta.tutorial_seen and not game.meta.tutorial_done and not game.sim.tutorial_mode, "QA skip avoids writing training completion")
+	for query in ["?qa_tutorial=0", "?qa_bowl=2", "?qa_hints=1"]:
+		game.query_override = query
+		game.restart(true)
+		expect(not game.sim.tutorial_mode, "QA bypasses onboarding: " + query)
+	game.free()
+	expect(RunSeed.parse_qa("?qa_tutorial=0").tutorial == 0
+		and RunSeed.parse_qa("?qa_tutorial=1&qa_tutorial=0").tutorial == -1
+		and RunSeed.parse_qa("?qa_tutorial=01").tutorial == -1, "tutorial QA accepts one exact value")
+	var training_meta := RunSeed.parse_meta(RunSeed.serialize_meta({"tutorial_seen": true, "tutorial_done": true}))
+	expect(training_meta.tutorial_seen and training_meta.tutorial_done, "training flags survive meta serialization")
+
+func tutorial_shot(game: Node, target: Enemy) -> void:
+	var from := Vector2(360, 600)
+	var release: Vector2 = from - game.sim.position.direction_to(target.position) * 178.0
+	touch(from, true)
+	touch(release, false)
+
+func tutorial_wait(game: Node, completed: Callable, limit: int) -> void:
+	for frame in limit:
+		if completed.call():
+			return
+		game._physics_process(DT)

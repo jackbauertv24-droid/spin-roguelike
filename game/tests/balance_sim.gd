@@ -325,7 +325,8 @@ class BowlOneBot:
 		var closest_time := clampf(offset.dot(relative) / maxf(1.0, relative.length_squared()), 0.0, CONTACT_LOOKAHEAD)
 		return (offset - relative * closest_time).length() <= T.PLAYER_RADIUS + enemy.clash_radius()
 
-static func run_bowl_one() -> void:
+static func run_bowl_one() -> Dictionary:
+	var win_rates := {}
 	print("Bowl 1 | Bot | Runs | Reached | Wins (% of starts) | Mean TTK (s) | Mean arrival RPM | Deaths by stage/cause | Timeouts | Parries/taps | Whiffs")
 	for policy in BOWL_ONE_POLICIES:
 		var reached := 0
@@ -350,11 +351,13 @@ static func run_bowl_one() -> void:
 				timeouts += 1
 			elif not row.win:
 				deaths[row.cause] = deaths.get(row.cause, 0) + 1
+		win_rates[policy] = float(wins) / BOWL_ONE_SEED_COUNT
 		var mean_ttk := "%.2f" % (total_ttk / wins) if wins > 0 else "n/a"
 		var mean_rpm := "%d" % roundi(total_rpm / reached) if reached > 0 else "n/a"
 		print("Bowl 1 | %s | %d | %d | %d (%.1f%%) | %s | %s | %s | %d | %d/%d | %d" % [
 			policy, BOWL_ONE_SEED_COUNT, reached, wins, 100.0 * wins / BOWL_ONE_SEED_COUNT,
 			mean_ttk, mean_rpm, deaths, timeouts, parries, taps, whiffs])
+	return win_rates
 
 static func finish_bowl_one(seed: int, policy: String) -> Dictionary:
 	var sim := BowlOneSim.new(seed)
