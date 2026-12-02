@@ -42,6 +42,7 @@ func run() -> void:
 	test_aim_markers()
 	test_onboarding_and_end_cores()
 	test_balance()
+	Balance.run_bowl_one()
 	test_multi_core_balance()
 	test_idle_after_drafts()
 	print("T28 tests: %d checks, %d failures" % [checks, failures])

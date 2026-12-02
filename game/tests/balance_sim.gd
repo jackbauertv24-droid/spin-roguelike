@@ -9,6 +9,9 @@ const POLICIES := ["idle", "simple", "skilled"]
 const PARRY_DISTANCE := 185.0
 const LUNGE_SPEED := 350.0
 const REFORGE_RPM := 4500.0
+const BOWL_ONE_SEED_COUNT := 40
+const BOWL_ONE_POLICIES := ["novice", "average", "skilled"]
+const BOWL_ONE_FRAME_LIMIT := 240 * T.HZ
 
 static func run() -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
@@ -113,17 +116,13 @@ static func best_pick(sim: Sim) -> Dictionary:
 				choice = {"priority": priority, "imbalance": imbalance, "slot": slot, "kind": kind}
 	return choice
 
-static func incoming_lunge(sim: Sim, enemy: Enemy) -> bool:
-	var offset := enemy.position - sim.position
-	return offset.length_squared() <= PARRY_DISTANCE * PARRY_DISTANCE and enemy.velocity.dot(-offset.normalized()) >= LUNGE_SPEED
-
 static func drive(sim: Sim) -> bool:
 	var nearest: Enemy
 	var best := INF
 	for enemy in sim.enemies:
 		if enemy.spawning():
 			continue
-		if sim.parry_cd <= 0.0 and (enemy.kind == T.Enemy.SAW or enemy.is_boss()) and incoming_lunge(sim, enemy):
+		if sim.parry_cd <= 0.0 and (enemy.kind == T.Enemy.SAW or enemy.is_boss()) and BowlOneBot.incoming_lunge(sim, enemy):
 			sim.tap()
 		var distance := sim.position.distance_squared_to(enemy.position)
 		if distance < best:
@@ -164,7 +163,7 @@ static func drive_skilled(sim: Sim) -> bool:
 				var relative := sim.velocity - enemy.velocity
 				var eta := clampf(offset.dot(relative) / maxf(1.0, relative.length_squared()), 0.0, 0.20)
 				var lethal := Sim.body_damage(sim.rpm, relative.length(), sim.core) * (1.0 + (enemy.vulnerability if enemy.corrosion > 0.0 else 0.0)) >= enemy.hp and enemy.body_cd <= eta
-				if incoming_lunge(sim, enemy) or (not lethal and (offset - relative * eta).length() < reach + 3.0):
+				if BowlOneBot.incoming_lunge(sim, enemy) or (not lethal and (offset - relative * eta).length() < reach + 3.0):
 					sim.tap()
 		if not ready or distance >= best:
 			continue
@@ -212,3 +211,175 @@ static func clear_runway(sim: Sim, target: Enemy, direction: Vector2, travel: fl
 		if future.distance_to(closest) < T.PLAYER_RADIUS + enemy.clash_radius():
 			return false
 	return true
+
+class BowlOneSim extends Sim:
+	var death_cause := "passive drain"
+	var whiffs := 0
+
+	func record_hit(enemy: Enemy, normal: Vector2, loss: float, iframe: float, beam := false) -> void:
+		super.record_hit(enemy, normal, loss, iframe, beam)
+		if phase == T.Phase.TOPPLING:
+			record_contact_death(enemy)
+
+	func change_rpm(amount: float, purchase := false) -> void:
+		super.change_rpm(amount, purchase)
+		# A lethal Regent hit can defer toppling until the parry grace expires.
+		if phase == T.Phase.TOPPLING and amount == 0.0 and recent_enemy != null:
+			record_contact_death(recent_enemy)
+
+	func apply_floor_drain(hazard: Dictionary, loss: float) -> void:
+		super.apply_floor_drain(hazard, loss)
+		if phase == T.Phase.TOPPLING and loss > 0.0:
+			death_cause = "oil drain"
+
+	func record_contact_death(enemy: Enemy) -> void:
+		death_cause = ["Pot contact", "Saw contact", "Skull contact", "Regent contact"][enemy.kind]
+
+	func record_parry_feedback(result: StringName, _point: Vector2) -> void:
+		if result == &"whiff":
+			whiffs += 1
+			if phase == T.Phase.TOPPLING:
+				death_cause = "parry whiff"
+
+class BowlOneBot:
+	const REACTION_TIME := 0.150
+	const CONTACT_LOOKAHEAD := 0.10
+	const MISTIMED_DELAY := 0.40
+
+	var policy: String
+	var rng := RandomNumberGenerator.new()
+	var noticed := {}
+	var late_tap_at := INF
+	var taps := 0
+
+	func _init(bot: String, seed: int) -> void:
+		policy = bot
+		rng.seed = seed + 104729
+
+	func drive_bowl(sim: BowlOneSim) -> void:
+		if sim.launch_cd <= 0.0:
+			var target := launch_target(sim)
+			if target != null:
+				sim.launch(sim.position.direction_to(target.position), 1.0)
+		if policy != "novice" and sim.phase == T.Phase.PLAY:
+			look_for_parry(sim)
+
+	func launch_target(sim: BowlOneSim) -> Enemy:
+		var target: Enemy
+		var best := INF
+		var skull_first := false
+		for enemy in sim.enemies:
+			if enemy.spawning():
+				continue
+			var skull := policy != "novice" and enemy.kind == T.Enemy.SKULL
+			var distance := sim.position.distance_squared_to(enemy.position)
+			if (skull and not skull_first) or (skull == skull_first and distance < best):
+				target = enemy
+				best = distance
+				skull_first = skull
+		return target
+
+	func look_for_parry(sim: BowlOneSim) -> void:
+		for enemy in noticed.keys():
+			if not sim.enemies.has(enemy):
+				noticed.erase(enemy)
+		if sim.sim_time >= late_tap_at:
+			late_tap_at = INF
+			if sim.parry_cd <= 0.0:
+				tap(sim)
+		for enemy in sim.enemies:
+			if enemy.spawning() or (enemy.kind != T.Enemy.SAW and not enemy.is_boss()):
+				continue
+			# Read the windup, then time the tap against the actual approach.
+			if enemy.telegraphing():
+				if not noticed.has(enemy) or not noticed[enemy].warning:
+					noticed[enemy] = {"time": sim.sim_time, "warning": true, "responded": false}
+				continue
+			if not noticed.has(enemy):
+				continue
+			var cue: Dictionary = noticed[enemy]
+			cue.warning = false
+			if cue.responded or sim.sim_time - cue.time < REACTION_TIME or sim.parry_cd > 0.0 or late_tap_at < INF:
+				continue
+			if not incoming_lunge(sim, enemy) or not predicts_contact(sim, enemy):
+				continue
+			cue.responded = true
+			# The roll selects input timing. Only the live collision can land a parry.
+			var on_time_chance := 0.30 if policy == "average" else 0.95
+			if rng.randf() < on_time_chance:
+				tap(sim)
+			else:
+				late_tap_at = sim.sim_time + MISTIMED_DELAY
+
+	func tap(sim: BowlOneSim) -> void:
+		taps += 1
+		sim.tap()
+
+	static func incoming_lunge(sim: Sim, enemy: Enemy) -> bool:
+		var offset := enemy.position - sim.position
+		return offset.length_squared() <= PARRY_DISTANCE * PARRY_DISTANCE and enemy.velocity.dot(-offset.normalized()) >= LUNGE_SPEED
+
+	func predicts_contact(sim: BowlOneSim, enemy: Enemy) -> bool:
+		var offset := enemy.position - sim.position
+		var relative := sim.velocity - enemy.velocity
+		var closest_time := clampf(offset.dot(relative) / maxf(1.0, relative.length_squared()), 0.0, CONTACT_LOOKAHEAD)
+		return (offset - relative * closest_time).length() <= T.PLAYER_RADIUS + enemy.clash_radius()
+
+static func run_bowl_one() -> void:
+	print("Bowl 1 | Bot | Runs | Reached | Wins (% of starts) | Mean TTK (s) | Mean arrival RPM | Deaths by stage/cause | Timeouts | Parries/taps | Whiffs")
+	for policy in BOWL_ONE_POLICIES:
+		var reached := 0
+		var wins := 0
+		var total_rpm := 0.0
+		var total_ttk := 0.0
+		var deaths := {}
+		var timeouts := 0
+		var taps := 0
+		var parries := 0
+		var whiffs := 0
+		for seed in range(1, BOWL_ONE_SEED_COUNT + 1):
+			var row := finish_bowl_one(seed, policy)
+			reached += int(row.reached)
+			wins += int(row.win)
+			total_rpm += row.arrival_rpm
+			total_ttk += row.ttk
+			taps += row.taps
+			parries += row.parries
+			whiffs += row.whiffs
+			if row.cause == "timeout":
+				timeouts += 1
+			elif not row.win:
+				deaths[row.cause] = deaths.get(row.cause, 0) + 1
+		var mean_ttk := "%.2f" % (total_ttk / wins) if wins > 0 else "n/a"
+		var mean_rpm := "%d" % roundi(total_rpm / reached) if reached > 0 else "n/a"
+		print("Bowl 1 | %s | %d | %d | %d (%.1f%%) | %s | %s | %s | %d | %d/%d | %d" % [
+			policy, BOWL_ONE_SEED_COUNT, reached, wins, 100.0 * wins / BOWL_ONE_SEED_COUNT,
+			mean_ttk, mean_rpm, deaths, timeouts, parries, taps, whiffs])
+
+static func finish_bowl_one(seed: int, policy: String) -> Dictionary:
+	var sim := BowlOneSim.new(seed)
+	var bot := BowlOneBot.new(policy, seed)
+	sim.parry_feedback.connect(sim.record_parry_feedback)
+	var arrival_rpm := 0.0
+	var boss_start := -1.0
+	for frame in BOWL_ONE_FRAME_LIMIT:
+		if sim.phase == T.Phase.DRAFT:
+			sim.pick(sim.draft_hand[0])
+		if sim.hitstop == 0.0:
+			bot.drive_bowl(sim)
+		sim.frame(DT)
+		if boss_start < 0.0 and sim.boss_active:
+			boss_start = sim.sim_time
+			arrival_rpm = sim.rpm
+		if sim.bosses_slain > 0 or sim.phase == T.Phase.TOPPLING:
+			break
+	var win := sim.bosses_slain > 0
+	var reached := boss_start >= 0.0
+	var cause := ""
+	if sim.phase == T.Phase.TOPPLING:
+		cause = ("%s: " % ("duel" if reached else "horde")) + sim.death_cause
+	elif not win:
+		cause = "timeout"
+	return {"win": win, "reached": reached, "arrival_rpm": arrival_rpm,
+		"ttk": sim.sim_time - boss_start if win else 0.0, "cause": cause,
+		"taps": bot.taps, "parries": sim.parries, "whiffs": sim.whiffs}
