@@ -21,7 +21,7 @@ const sh = (c, cwd = REPO) => execSync(c, { cwd, encoding: 'utf8', stdio: ['igno
 const rd = (f, d) => { try { return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : d; } catch { return d; } };
 const wr = (f, v) => { fs.writeFileSync(f + '.tmp', JSON.stringify(v, null, 2)); fs.renameSync(f + '.tmp', f); };
 const now = () => new Date().toTimeString().slice(0, 8);
-const log = m => { const line = `${new Date().toISOString().slice(0, 10)} ${now()} ${m}`; fs.appendFileSync(DIGEST, line + '\n'); console.log(line); };
+const log = m => { const line = `${new Date().toLocaleDateString('en-CA')} ${now()} ${m}`; fs.appendFileSync(DIGEST, line + '\n'); console.log(line); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
