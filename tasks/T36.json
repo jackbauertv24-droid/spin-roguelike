@@ -1,0 +1,21 @@
+{
+  "id": "T36",
+  "title": "Explain the swirl hazard (magnetic drain) to new players",
+  "agent": "codex",
+  "role": "engineer",
+  "session": "fresh",
+  "milestone": "M8",
+  "allowed": [
+    "game/**",
+    "docs/design-m7.md",
+    "reports/T36-swirl.md",
+    "docs/roles/engineer.md"
+  ],
+  "deliverables": [
+    "reports/T36-swirl.md"
+  ],
+  "gates": [
+    "result-json",
+    "ci"
+  ]
+}
