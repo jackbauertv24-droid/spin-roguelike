@@ -26,6 +26,7 @@ signal enemy_damaged(enemy: Enemy, point: Vector2, amount: float, overdrive: boo
 signal parry_landed(point: Vector2, gain: int, boss: bool)
 signal ricochet(point: Vector2)
 signal heavy_blast()
+signal tutorial_completed()
 
 var rng := RandomNumberGenerator.new()
 var spawn_rng := RandomNumberGenerator.new()
@@ -91,6 +92,187 @@ var guide_pending := false
 var opening_idle_nudge := false
 var opening_pot: Enemy
 
+var tutorial_mode := false
+var tutorial_step := 0
+var tutorial_cue := false
+var tutorial_clash_at := -INF
+var tutorial_pause := 0.0
+var tutorial_ready_timer := 0.0
+var tutorial_finished := false
+var tutorial_skull_kills := 0
+var tutorial_summoned_at := -INF
+var tutorial_boss_parried := false
+var tutorial_target: Enemy
+var tutorial_charge_state := TutorialCharge.WAITING
+
+enum TutorialCharge { WAITING, WARNING, LUNGE, RETRY, LANDED }
+
+func start_tutorial() -> void:
+	tutorial_mode = true
+	tutorial_step = 1
+	tutorial_cue = false
+	tutorial_clash_at = -INF
+	tutorial_pause = 0.0
+	tutorial_ready_timer = 0.0
+	tutorial_finished = false
+	tutorial_skull_kills = 0
+	tutorial_summoned_at = -INF
+	tutorial_boss_parried = false
+	tutorial_target = null
+	tutorial_charge_state = TutorialCharge.WAITING
+	weapon_reward_time = 0.0
+	angle = 0.0
+	phase = T.Phase.PLAY
+	wave = 0
+	boss_active = false
+	post_boss_draft = false
+	won = false
+	qa_god = false
+	sim_time = 0.0
+	ticks = 0
+	stage_ticks = 0
+	boss_ticks = 0
+	kills = 0
+	parries = 0
+	bosses_slain = 0
+	launches = 0
+	unparried_hits = 0
+	hitstop = 0.0
+	set_core(T.Core.BRASS)
+	clear_arena()
+	hazards.clear()
+	weapons.fill(NO_WEAPON)
+	socket_tier.fill(0)
+	socket_cd.fill(0.0)
+	refresh_build()
+	reset_tutorial_pose(T.CENTER)
+	rpm = T.START_RPM
+	peak = rpm
+	opening_assist = false
+	guide_pending = false
+	opening_idle_nudge = false
+	tutorial_spawn(T.Enemy.POT, Vector2(360, 380), T.TUTORIAL_POT_HP).age = T.SPAWN_GRACE
+
+func tutorial_spawn(kind: int, point: Vector2, hp: float) -> Enemy:
+	var enemy := Enemy.new(kind, point)
+	enemy.hp = hp
+	enemies.append(enemy)
+	return enemy
+
+func tutorial_launch_locked() -> bool:
+	return tutorial_mode and (tutorial_step == 3 or tutorial_ready_timer > 0.0 or tutorial_finished
+		or (tutorial_step == 5 and not tutorial_boss_parried
+			and tutorial_charge_state in [TutorialCharge.WARNING, TutorialCharge.LUNGE]))
+
+func advance_tutorial(next: int) -> void:
+	tutorial_step = next
+	match next:
+		2:
+			launch_cd = 0.0
+			tutorial_spawn(T.Enemy.POT, Vector2(220, 430), T.TUTORIAL_POT_HP).age = T.SPAWN_GRACE
+			tutorial_spawn(T.Enemy.POT, Vector2(500, 430), T.TUTORIAL_POT_HP).age = T.SPAWN_GRACE
+		3:
+			setup_tutorial_saw()
+		4:
+			clear_arena()
+			phase = T.Phase.DRAFT
+			target_socket = 0
+			draft_hand.assign([T.Weapon.SCYTHE, T.Weapon.CLEAVER, T.Weapon.TESLA])
+		5:
+			reset_tutorial_pose(Vector2(360, 680))
+			contact_iframe = 0.50
+			boss_active = true
+			tutorial_target = tutorial_spawn(T.Enemy.REGENT, Vector2(360, 420), T.TUTORIAL_REGENT_HP)
+			tutorial_target.saw_clock = 2.60
+			tutorial_charge_state = TutorialCharge.WAITING
+
+func reset_tutorial_pose(point: Vector2) -> void:
+	position = point
+	velocity = Vector2.ZERO
+	launch_cd = 0.0
+	parry_cd = 0.0
+	parry_active = 0.0
+	contact_iframe = 0.0
+	recent_enemy = null
+	recent_time = -INF
+
+func setup_tutorial_saw() -> void:
+	clear_arena()
+	reset_tutorial_pose(Vector2(360, 660))
+	tutorial_target = tutorial_spawn(T.Enemy.SAW, Vector2(360, 390), 220.0)
+	tutorial_target.saw_clock = 0.85
+	tutorial_charge_state = TutorialCharge.WAITING
+
+func move_tutorial_target(enemy: Enemy, dt: float, traction: float) -> void:
+	if enemy.kind == T.Enemy.POT:
+		enemy.age += dt
+		enemy.body_cd = countdown(enemy.body_cd, dt)
+		return
+	if enemy != tutorial_target or tutorial_charge_state == TutorialCharge.LANDED:
+		enemy.move_toward_player(position, dt, traction, position)
+		return
+	var saw := enemy.kind == T.Enemy.SAW
+	var warning := enemy.charge_warning()
+	if not saw and tutorial_charge_state == TutorialCharge.WAITING and parry_cd == 0.0:
+		if tutorial_summoned_at > -INF and (tutorial_skull_kills > 0 or sim_time >= tutorial_summoned_at + 2.40):
+			enemy.saw_clock = warning
+	if parry_cd > 0.0 and tutorial_charge_state != TutorialCharge.LUNGE:
+		enemy.saw_clock = maxf(enemy.saw_clock, warning + 0.02 + dt)
+		if tutorial_charge_state == TutorialCharge.WARNING:
+			tutorial_charge_state = TutorialCharge.WAITING if saw else TutorialCharge.RETRY
+	if tutorial_cue and tutorial_clash_at == -INF:
+		# Preserve the demo's closing time as the player coasts and the lunge slows.
+		# Contact and the parry window still use the regular circle collision.
+		var closing_speed := 370.0 if saw else 405.0
+		enemy.velocity = velocity + enemy.position.direction_to(position) * closing_speed
+	var clock := enemy.saw_clock
+	enemy.move_toward_player(position, dt, traction, position)
+	if not saw and tutorial_charge_state == TutorialCharge.WAITING and clock > warning:
+		enemy.saw_clock = clock
+	if enemy.telegraphing():
+		tutorial_charge_state = TutorialCharge.WARNING
+	if enemy.saw_clock > clock:
+		tutorial_charge_state = TutorialCharge.LUNGE
+		if not saw:
+			enemy.saw_clock = 2.40
+			enemy.velocity = enemy.position.direction_to(position) * 600.0
+	var cue_distance := T.TUTORIAL_SAW_DISTANCE if saw else T.TUTORIAL_REGENT_DISTANCE
+	var distance := enemy.position.distance_to(position)
+	if tutorial_charge_state in [TutorialCharge.WAITING, TutorialCharge.WARNING, TutorialCharge.RETRY]:
+		# Leave room for the charge even when the player approaches during the windup.
+		if distance <= cue_distance + 10.0:
+			var charge_start := position + normal_between(position, enemy.position) * (cue_distance + 10.0)
+			if charge_start.distance_to(T.CENTER) > T.BOWL_RADIUS - enemy.radius:
+				charge_start = position + normal_between(position, T.CENTER) * (cue_distance + 10.0)
+			enemy.position = charge_start
+			enemy.velocity = Vector2.ZERO
+	elif tutorial_charge_state == TutorialCharge.LUNGE:
+		if tutorial_cue and sim_time - tutorial_clash_at > T.PARRY_GRACE and tutorial_clash_at > -INF:
+			tutorial_cue = false
+			tutorial_charge_state = TutorialCharge.RETRY
+		elif not tutorial_cue:
+			var closing := enemy.velocity.dot(enemy.position.direction_to(position))
+			if closing >= 320.0 and distance <= cue_distance:
+				tutorial_clash_at = -INF
+				tutorial_cue = true
+			elif closing < 320.0:
+				tutorial_charge_state = TutorialCharge.RETRY
+
+func finish_tutorial_frame(delta: float, was_cued: bool) -> void:
+	if tutorial_step == 3 and tutorial_charge_state == TutorialCharge.RETRY:
+		setup_tutorial_saw()
+	if hitstop > 0.0:
+		return
+	if tutorial_ready_timer == 0.0 and not tutorial_cue and not was_cued:
+		change_rpm(-T.TUTORIAL_DRAIN * delta)
+	if tutorial_step <= 2 and enemies.is_empty() and tutorial_pause == 0.0:
+		tutorial_pause = T.TUTORIAL_STEP_PAUSE
+		return
+	if tutorial_pause > 0.0:
+		tutorial_pause = countdown(tutorial_pause, delta)
+		if tutorial_pause == 0.0:
+			advance_tutorial(tutorial_step + 1)
+
 func configure_opening(completed_hints: bool, hints_override: int) -> void:
 	opening_assist = wave == 0 and not boss_active and (
 		hints_override == 1 or (hints_override == -1 and not completed_hints))
@@ -104,6 +286,10 @@ func active_opening_assist() -> bool:
 func target_enemy(current: Enemy) -> Enemy:
 	if phase != T.Phase.PLAY:
 		return null
+	if tutorial_mode and boss_active and tutorial_skull_kills == 0:
+		for enemy in enemies:
+			if enemy.kind == T.Enemy.SKULL:
+				return enemy
 	if guide_pending:
 		if enemies.has(opening_pot):
 			return opening_pot
@@ -119,7 +305,7 @@ func target_enemy(current: Enemy) -> Enemy:
 			nearest_distance = distance
 		if enemy == current:
 			current_distance = distance
-	if nearest != null and current_distance < nearest_distance + T.TARGET_SWITCH_DISTANCE:
+	if not tutorial_mode and nearest != null and current_distance < nearest_distance + T.TARGET_SWITCH_DISTANCE:
 		return current
 	return nearest
 
@@ -211,14 +397,14 @@ func apply_qa(options: Dictionary) -> void:
 func change_rpm(amount: float, purchase := false) -> void:
 	if qa_god and amount < 0.0 and not purchase:
 		return
-	rpm = clampf(rpm + amount, 0.0, T.MAX_RPM)
+	rpm = clampf(rpm + amount, T.TUTORIAL_MIN_RPM if tutorial_mode else 0.0, T.MAX_RPM)
 	peak = maxf(peak, rpm)
 	if rpm <= 0.0 and not boss_grace_pending:
 		guide_pending = false
 		phase = T.Phase.TOPPLING
 
 func launch(direction: Vector2, strength: float) -> bool:
-	if phase != T.Phase.PLAY or launch_cd > 0.0:
+	if phase != T.Phase.PLAY or launch_cd > 0.0 or tutorial_launch_locked():
 		return false
 	var dynamo := weapons.find(T.Weapon.DYNAMO)
 	velocity = shot_velocity(direction, strength)
@@ -236,10 +422,14 @@ func launch(direction: Vector2, strength: float) -> bool:
 func tap() -> void:
 	if phase != T.Phase.PLAY:
 		return
+	if tutorial_ready_timer > 0.0 or tutorial_finished:
+		if tutorial_ready_timer <= T.TUTORIAL_READY_TIME - T.TUTORIAL_STEP_PAUSE:
+			tutorial_finished = true
+		return
 	if parry_cd > 0.0:
 		parry_feedback.emit(&"cooldown", position)
 		return
-	if sim_time - recent_time <= T.PARRY_GRACE + 1e-9:
+	if sim_time - recent_time <= T.PARRY_GRACE + 1e-9 and (not tutorial_cue or recent_enemy == tutorial_target):
 		parry(recent_enemy, recent_normal, recent_loss, recent_tether, recent_ring)
 		resolve_boss_clear()
 	else:
@@ -252,6 +442,13 @@ func parry(enemy: Enemy, normal: Vector2, refund := 0.0, beam := false, ring_hit
 	boss_grace_pending = false
 	parry_active = 0.0
 	var boss := beam or (enemy != null and enemy.is_boss())
+	if tutorial_mode and enemy == tutorial_target and enemy != null and tutorial_cue:
+		tutorial_charge_state = TutorialCharge.LANDED
+		tutorial_cue = false
+		if tutorial_step == 3:
+			tutorial_pause = T.TUTORIAL_PARRY_PAUSE
+		elif boss:
+			tutorial_boss_parried = true
 	parry_cd = T.PARRY_SUCCESS_COOLDOWN
 	hitstop = T.BOSS_HIT_STOP if boss else T.HIT_STOP
 	if boss:
@@ -259,11 +456,17 @@ func parry(enemy: Enemy, normal: Vector2, refund := 0.0, beam := false, ring_hit
 	parries += 1
 	var dynamo := weapons.find(T.Weapon.DYNAMO)
 	var bonus := float(T.DYNAMO_PARRY[socket_tier[dynamo] - 1]) if dynamo >= 0 else 0.0
-	var parry_gain := ((T.BOSS_PARRY_GAIN if boss else T.PARRY_GAIN) + bonus) * core_gain_mult()
+	var real_regent := not tutorial_mode and enemy != null and enemy.kind == T.Enemy.REGENT
+	var base_gain := T.BOSS_PARRY_GAIN if boss else T.PARRY_GAIN
+	if real_regent:
+		base_gain = T.REGENT_PARRY_GAIN
+	var parry_gain := (base_gain + bonus) * core_gain_mult()
 	change_rpm(refund + parry_gain)
 	velocity = -normal * maxf(velocity.length() * T.PARRY_RECOIL, T.BOSS_MIN_RECOIL if boss else T.PARRY_MIN_RECOIL)
-	var damage := roundf((T.PARRY_BASE + T.PARRY_RPM * rpm) * (
-		T.BOSS_PARRY_DAMAGE_MULT if boss else 1.0) * float(T.CORE_PARRY_DMG[core]))
+	var parry_damage_mult := T.BOSS_PARRY_DAMAGE_MULT if boss else 1.0
+	if real_regent:
+		parry_damage_mult = T.REGENT_PARRY_DAMAGE_MULT
+	var damage := roundf((T.PARRY_BASE + T.PARRY_RPM * rpm) * parry_damage_mult * float(T.CORE_PARRY_DMG[core]))
 	if beam:
 		tether_down = T.TETHER_BREAK_TIME
 		boss_popup.emit("TETHER SEVERED!", position)
@@ -285,6 +488,13 @@ func frame(delta: float) -> void:
 	if hitstop > 0.0:
 		hitstop = countdown(hitstop, delta)
 		return
+	if tutorial_ready_timer > 0.0 or tutorial_finished:
+		tutorial_ready_timer = countdown(tutorial_ready_timer, delta)
+		tutorial_finished = tutorial_finished or tutorial_ready_timer == 0.0
+		return
+	var was_cued := tutorial_cue
+	if was_cued:
+		delta *= T.TUTORIAL_SLOWMO_SCALE
 	ticks += 1
 	if boss_active:
 		boss_ticks += 1
@@ -315,6 +525,9 @@ func frame(delta: float) -> void:
 			return
 		if hitstop > 0.0:
 			break
+	if tutorial_mode:
+		finish_tutorial_frame(delta, was_cued)
+		return
 	if hitstop <= 0.0:
 		change_rpm(-live_drain_rate() * drain_multiplier() * core_drain_mult() * (
 			T.BOSS_DRAIN_MULT if boss_active else 1.0) * delta)
@@ -417,7 +630,11 @@ func step(dt: float) -> void:
 		var target := position
 		if tethered and enemy.kind == T.Enemy.GEMINI:
 			target = inside_bowl(position + Vector2.from_angle(sim_time * T.TETHER_FLANK_RATE) * T.TETHER_FLANK_DISTANCE * enemy.twin_side, enemy.radius)
-		enemy.move_toward_player(target, dt, oil_traction(enemy.position, enemy.radius, T.OIL_ENEMY_TRACTION), position if enemy.is_boss() else Vector2.INF)
+		var traction := oil_traction(enemy.position, enemy.radius, T.OIL_ENEMY_TRACTION)
+		if tutorial_mode:
+			move_tutorial_target(enemy, dt, traction)
+		else:
+			enemy.move_toward_player(target, dt, traction, position if enemy.is_boss() else Vector2.INF)
 		tick_boss(enemy, dt)
 		if phase != T.Phase.PLAY:
 			return
@@ -462,12 +679,15 @@ func clash(enemy: Enemy) -> void:
 	var share := T.BOSS_PLAYER_SHARE if enemy.is_boss() else T.CLASH_PLAYER_SHARE
 	position -= normal * overlap * share
 	enemy.position += normal * overlap * (1.0 - share)
-	if parry_active > 0.0:
+	if parry_active > 0.0 and (not tutorial_cue or enemy == tutorial_target):
 		parry(enemy, normal)
 		return
 	if enemy.body_cd == 0.0 and not enemy.ring_armed():
 		enemy.body_cd = T.BOSS_BODY_COOLDOWN if enemy.is_boss() else T.BODY_COOLDOWN
-		var killed := hurt(enemy, body_damage(rpm, velocity.distance_to(enemy.velocity), core))
+		var damage := body_damage(rpm, velocity.distance_to(enemy.velocity), core)
+		if tutorial_mode and enemy.kind == T.Enemy.SKULL and weapon_reward_time > 0.0:
+			damage = maxf(damage, T.TUTORIAL_SKULL_HP)
+		var killed := hurt(enemy, damage)
 		if enemy.is_boss() or (killed and enemy.kind == T.Enemy.SAW):
 			hitstop = maxf(hitstop, T.HEAVY_SLAM_HIT_STOP)
 		if killed:
@@ -477,8 +697,10 @@ func clash(enemy: Enemy) -> void:
 		impact.emit(enemy.position - normal * enemy.radius)
 	velocity = clash_kick(velocity, -normal, T.RING_KICK if enemy.ring_armed() else T.CLASH_PLAYER_KICK)
 	enemy.velocity = enemy.velocity.lerp(clash_kick(enemy.velocity, normal, T.CLASH_ENEMY_KICK), knockback(enemy))
-	if contact_iframe == 0.0:
+	if (not tutorial_cue and contact_iframe == 0.0) or (tutorial_cue and enemy == tutorial_target and tutorial_clash_at == -INF):
 		var loss: float = (T.ENEMY_CONTACT[wave][enemy.kind] if enemy.kind < T.Enemy.SKULL else T.SPECIAL_CONTACT[enemy.kind - T.Enemy.SKULL]) * core_loss_mult()
+		if tutorial_mode and tutorial_step == 3:
+			loss = 220.0
 		record_hit(enemy, normal, loss, T.CONTACT_IFRAME)
 
 static func clash_kick(motion: Vector2, outward: Vector2, minimum: float) -> Vector2:
@@ -496,6 +718,11 @@ func hurt(enemy: Enemy, damage: float, weapon := NO_WEAPON, full_reward := false
 			damage *= T.RING_ARMOR_MULT
 	damage *= 1.0 + (enemy.vulnerability if enemy.corrosion > 0.0 else 0.0)
 	enemy.hp -= damage
+	if tutorial_mode and enemy == tutorial_target:
+		if tutorial_step == 3:
+			enemy.hp = maxf(100.0, enemy.hp)
+		elif not tutorial_boss_parried:
+			enemy.hp = maxf(T.TUTORIAL_REGENT_FLOOR, enemy.hp)
 	if status_tick:
 		enemy.status_damage += damage
 		if enemy.status_popup_cd <= 0.0 or enemy.hp <= 0.0:
@@ -530,6 +757,12 @@ func hurt(enemy: Enemy, damage: float, weapon := NO_WEAPON, full_reward := false
 		reward += T.SCYTHE_BONUS_II if socket_tier[weapons.find(weapon)] == 2 else T.SCYTHE_BONUS
 	if (weapon != NO_WEAPON or passive) and not full_reward and not enemy.is_boss():
 		reward *= weapon_reward_multiplier()
+	if tutorial_mode:
+		if enemy.kind == T.Enemy.POT:
+			reward = T.GUIDED_POT_REWARD
+		elif enemy.kind == T.Enemy.SKULL:
+			tutorial_skull_kills += 1
+			reward = float(T.ENEMY_REWARD[T.Enemy.SKULL])
 	var before := rpm
 	change_rpm(reward * core_gain_mult())
 	if rpm > before:
@@ -632,7 +865,7 @@ func roll_hand() -> Array[int]:
 	return hand
 
 func can_reforge() -> bool:
-	return phase == T.Phase.DRAFT and not draft_rerolled and rpm > T.REFORGE_FLOOR
+	return phase == T.Phase.DRAFT and not tutorial_mode and not draft_rerolled and rpm > T.REFORGE_FLOOR
 
 func reforge() -> void:
 	if not can_reforge():
@@ -685,6 +918,8 @@ func pick(kind: int) -> void:
 		start_bowl()
 		contact_iframe = maxf(contact_iframe, T.DESCENT_GRACE)
 	phase = T.Phase.PLAY
+	if tutorial_mode:
+		advance_tutorial(5)
 	for alloy in alloy_strength.size():
 		if alloy_strength[alloy] > previous[alloy]:
 			alloy_forged.emit(alloy)
@@ -1056,6 +1291,8 @@ func tick_statuses(dt: float) -> void:
 		enemy.burn = countdown(enemy.burn, dt)
 
 func record_hit(enemy: Enemy, normal: Vector2, loss: float, iframe: float, beam := false) -> void:
+	if tutorial_cue and enemy == tutorial_target:
+		tutorial_clash_at = sim_time
 	recent_enemy = enemy
 	recent_normal = normal
 	recent_loss = 0.0 if qa_god else minf(rpm, loss)
@@ -1121,6 +1358,11 @@ func resolve_boss_clear() -> void:
 		if enemy.is_boss():
 			return
 	boss_active = false
+	if tutorial_mode:
+		clear_arena()
+		tutorial_ready_timer = T.TUTORIAL_READY_TIME
+		tutorial_completed.emit()
+		return
 	bosses_slain += 1
 	clear_arena()
 	if wave == T.WAVE_COUNT - 1:
@@ -1138,13 +1380,21 @@ func tick_boss(enemy: Enemy, dt: float) -> void:
 		enemy.summon_clock = countdown(enemy.summon_clock, dt)
 		if enemy.summon_clock == 0.0:
 			var summon_phase := int(enemy.enraged())
-			enemy.summon_clock = T.REGENT_SUMMON_PERIOD[summon_phase]
-			var pack: int = T.REGENT_SUMMON_PACK[summon_phase]
-			var count := mini(pack, T.REGENT_SUMMON_CAP - count_kind(T.Enemy.SKULL))
+			enemy.summon_clock = 4.0 if tutorial_mode else T.REGENT_SUMMON_PERIOD[summon_phase]
+			var pack: int = 3 if tutorial_mode else T.REGENT_SUMMON_PACK[summon_phase]
+			var cap := 4 if tutorial_mode else T.REGENT_SUMMON_CAP
+			var count := mini(pack, cap - count_kind(T.Enemy.SKULL))
+			if tutorial_mode and tutorial_summoned_at == -INF:
+				tutorial_summoned_at = sim_time
+				boss_popup.emit("SKULLS ARE FUEL!", enemy.position + Vector2(-108, -78))
 			nova.emit(enemy.position, T.REGENT_SUMMON_NOVA, Color("#2ce8f5"))
 			for index in count:
 				var point := enemy.position + Vector2.from_angle(enemy.angle + TAU * index / pack) * T.REGENT_SUMMON_RANGE
-				enemies.append(Enemy.new(T.Enemy.SKULL, inside_bowl(point, T.ENEMY_RADIUS[T.Enemy.SKULL]), wave))
+				point = inside_bowl(point, T.ENEMY_RADIUS[T.Enemy.SKULL])
+				if tutorial_mode:
+					tutorial_spawn(T.Enemy.SKULL, point, T.TUTORIAL_SKULL_HP)
+				else:
+					enemies.append(Enemy.new(T.Enemy.SKULL, point, wave))
 	if enemy.burst_clock > 0.0:
 		enemy.burst_clock = countdown(enemy.burst_clock, dt)
 		if enemy.burst_clock == 0.0:

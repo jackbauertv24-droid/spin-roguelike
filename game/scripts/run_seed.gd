@@ -68,7 +68,7 @@ static func parse_qa(query: String) -> Dictionary:
 	var values := {}
 	for field in query.trim_prefix("?").split("&", false):
 		var pair := field.split("=", true, 1)
-		for key in ["qa_bowl", "qa_phase", "qa_god", "qa_fps", "qa_core", "qa_unlock", "qa_hints"]:
+		for key in ["qa_bowl", "qa_phase", "qa_god", "qa_fps", "qa_core", "qa_unlock", "qa_hints", "qa_tutorial"]:
 			if matches_query_token(pair[0], key):
 				# A duplicate or missing value disables just this parameter.
 				values[key] = pair[1] if pair.size() == 2 and not values.has(key) else ""
@@ -88,7 +88,13 @@ static func parse_qa(query: String) -> Dictionary:
 		hints = 1
 	elif matches_query_token(values.get("qa_hints", ""), "0"):
 		hints = 0
+	var tutorial := -1
+	if matches_query_token(values.get("qa_tutorial", ""), "1"):
+		tutorial = 1
+	elif matches_query_token(values.get("qa_tutorial", ""), "0"):
+		tutorial = 0
 	return {
+		"tutorial": tutorial,
 		"bowl": bowl,
 		"boss": bowl > 0 and matches_query_token(values.get("qa_phase", ""), "boss"),
 		"god": matches_query_token(values.get("qa_god", ""), "1"),
@@ -99,7 +105,8 @@ static func parse_qa(query: String) -> Dictionary:
 	}
 
 static func default_meta() -> Dictionary:
-	return {"version": 1, "unlocked": [0], "selected": 0, "hints_done": false, "hazards_seen": []}
+	return {"version": 1, "unlocked": [0], "selected": 0, "hints_done": false, "hazards_seen": [],
+		"tutorial_seen": false, "tutorial_done": false}
 
 static func sanitize_meta(data: Variant) -> Dictionary:
 	var base := default_meta()
@@ -131,7 +138,9 @@ static func sanitize_meta(data: Variant) -> Dictionary:
 				if float(kind) == float(item) and not hazards_seen.has(kind):
 					hazards_seen.append(kind)
 	return {"version": 1, "unlocked": unlocked, "selected": selected,
-		"hints_done": hints_done, "hazards_seen": hazards_seen}
+		"hints_done": hints_done, "hazards_seen": hazards_seen,
+		"tutorial_seen": data.get("tutorial_seen", false) is bool and bool(data.get("tutorial_seen", false)),
+		"tutorial_done": data.get("tutorial_done", false) is bool and bool(data.get("tutorial_done", false))}
 
 static func parse_meta(raw: String) -> Dictionary:
 	if raw.strip_edges().is_empty():
@@ -149,6 +158,8 @@ static func serialize_meta(state: Dictionary) -> String:
 		"selected": clean.selected,
 		"hints_done": clean.hints_done,
 		"hazards_seen": clean.hazards_seen,
+		"tutorial_seen": clean.tutorial_seen,
+		"tutorial_done": clean.tutorial_done,
 	})
 
 static func evaluate_unlocks(state: Dictionary, peak_rpm: float, kills: int,

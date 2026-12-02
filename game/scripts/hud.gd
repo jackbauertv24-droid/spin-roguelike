@@ -14,8 +14,26 @@ const REFORGE := -3
 const SHARE_CARD := -4
 const SAVE_CARD := -5
 const COPY_LINK := -6
+const SKIP_TUTORIAL := -7
+const REPLAY_TUTORIAL := -8
 const SOCKET_TARGET := 10
 const CORE_TARGET := 20
+
+var tutorial_can_skip := false
+var tutorial_chrome_active := false
+var tutorial_skip: Button
+var tutorial_replay: Button
+var tutorial_guide: Dictionary
+var tutorial_build: Dictionary
+var tutorial_draft_prompt: Label
+var tutorial_tap: Label
+var tutorial_note: Label
+var tutorial_launch_frame: Panel
+var tutorial_parry_frame: Panel
+var training_outline := style(Color.TRANSPARENT, CYAN, 12, 2)
+var training_gold_outline := style(Color.TRANSPARENT, GOLD, 12, 2)
+var training_guide_style := style(Color("#181521d8"), CYAN, 12, 2)
+var training_ready_style := style(Color("#181521d8"), GOLD, 12, 2)
 
 var wave_label: Label
 var qa_label: Label
@@ -226,6 +244,28 @@ func configure(stamp: String, art: Art) -> void:
 	if not share_card.visible:
 		save_card.position.x = (T.VIEW.x - save_card.size.x) * 0.5
 	restart = button(end_screen, "SPIN AGAIN", restart_rect())
+	tutorial_replay = tutorial_button(end_screen, "REPLAY TUTORIAL", T.END_TUTORIAL_RECT, 22)
+	tutorial_skip = tutorial_button(self, "SKIP TUTORIAL", T.TUTORIAL_SKIP_RECT, 20)
+	tutorial_skip.z_index = 2
+	tutorial_guide = make_hint_banner(self, Rect2(44, 154, 632, 64), 20)
+	tutorial_build = make_hint_banner(draft, Rect2(36, 766, 648, 90), 18)
+	tutorial_build.panel.add_theme_stylebox_override("panel", style(Color("#181521e8"), CYAN, 12, 2))
+	tutorial_build.icon.position.x = 36.0
+	set_hint_visual(tutorial_build.icon, tutorial_build.label, 2, art)
+	tutorial_build.label.text = "FUSION: PICK A DUPLICATE WEAPON TO UPGRADE IT TO TIER II\nSYNERGY: PLACE MATCHING ALLOY PARTNERS SIDE BY SIDE"
+	tutorial_draft_prompt = label(draft, "TAP ANY WEAPON CARD TO BOLT IT ONTO YOUR RIM (+350 RPM)",
+		Rect2(80, 96, 560, 42), 19, HORIZONTAL_ALIGNMENT_CENTER)
+	tutorial_draft_prompt.modulate = GOLD
+	tutorial_draft_prompt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tutorial_draft_prompt.add_theme_constant_override("line_spacing", -6)
+	tutorial_draft_prompt.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	tutorial_tap = tutorial_pill("TAP NOW!", Rect2(0, 0, 200, 48), 28, GOLD, 3)
+	tutorial_note = tutorial_pill("PARRY BAR = COOLDOWN  |  MISTIMED TAP COSTS -200 RPM",
+		Rect2(60, 996, 600, 38), 19, CYAN, 2)
+	tutorial_launch_frame = tutorial_frame(Rect2(88, 1170, 246, 68), training_gold_outline)
+	tutorial_parry_frame = tutorial_frame(Rect2(386, 1170, 246, 68), training_outline)
+	for control in [tutorial_skip, tutorial_tap, tutorial_note, tutorial_launch_frame, tutorial_parry_frame]:
+		control.hide()
 
 	fps_panel = Panel.new()
 	fps_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -299,14 +339,14 @@ func complete_hints() -> void:
 	hints_done = true
 	draft_hint.hide()
 
-func on_launch_refunded(_point: Vector2) -> void:
-	refund_flash = T.REFUND_FLASH_TIME
+func on_launch_refunded(_point: Vector2, chain_lesson := false) -> void:
+	refund_flash = 0.65 if chain_lesson else T.REFUND_FLASH_TIME
 
 func on_player_hit(_point: Vector2, _loss: float) -> void:
 	player_hit_flash = T.PLAYER_HIT_FLASH_TIME
 
-func on_kill_gain(point: Vector2, credited: float) -> void:
-	credited_gain += credited
+func on_kill_gain(point: Vector2, credited: float, aggregate := true) -> void:
+	credited_gain = credited_gain + credited if aggregate else credited
 	gain_elapsed = 0.0
 	gain_origin = get_global_transform().affine_inverse() * point
 
@@ -416,7 +456,7 @@ func sync(sim: Sim, dt: float, guard: float, art: Art) -> void:
 			elif boss.unbound:
 				suffix = "  [UNBOUND]"
 		boss_label.text = T.BOSS_NAMES[sim.wave] + suffix
-		boss_bar.value = hp / T.BOSS_HP[sim.wave]
+		boss_bar.value = hp / (T.TUTORIAL_REGENT_HP if sim.tutorial_mode else T.BOSS_HP[sim.wave])
 	if sim.phase == T.Phase.END and not end_screen.visible:
 		end_screen.show()
 		end_title.text = result_title(sim)
@@ -437,10 +477,17 @@ func sync(sim: Sim, dt: float, guard: float, art: Art) -> void:
 		end_icons.add_child(center_core)
 		update_slots(make_slots(end_icons, T.END_BLUEPRINT_CENTER), sim, art, -1)
 	restart.disabled = guard > 0.0
+	tutorial_replay.disabled = guard > 0.0
+	sync_tutorial(sim, art)
 	sync_fps(dt, art)
 	queue_redraw()
 
 func sync_hints(sim: Sim, dt: float, art: Art) -> void:
+	if sim.tutorial_mode:
+		guide_hint.hide()
+		play_hint.hide()
+		draft_hint.hide()
+		return
 	guide_hint.visible = sim.phase == T.Phase.PLAY and sim.guide_pending
 	if guide_hint.visible:
 		play_hint.hide()
@@ -603,7 +650,93 @@ func draw_pill(point: Vector2, fraction: float, fill: StyleBoxFlat) -> void:
 		bounds.size.x *= fraction
 		draw_style_box(fill, bounds)
 
+
+func tutorial_button(parent: Node, title: String, bounds: Rect2, font_size: int) -> Button:
+	var control := button(parent, title, bounds)
+	control.add_theme_stylebox_override("normal", style(Color("#23212f"), CYAN, 12, 2))
+	control.add_theme_font_size_override("font_size", font_size)
+	return control
+
+func tutorial_frame(bounds: Rect2, background: StyleBoxFlat) -> Panel:
+	var panel := Panel.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.position = bounds.position
+	panel.size = bounds.size
+	panel.add_theme_stylebox_override("panel", background)
+	add_child(panel)
+	return panel
+
+func tutorial_pill(title: String, bounds: Rect2, font_size: int, edge: Color, border: int) -> Label:
+	var control := label(self, title, bounds, font_size, HORIZONTAL_ALIGNMENT_CENTER)
+	control.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	control.add_theme_color_override("font_color", GOLD)
+	control.add_theme_stylebox_override("normal", style(Color("#181521f0"), edge, 18, border))
+	return control
+
+func sync_tutorial(sim: Sim, art: Art) -> void:
+	var training := sim.tutorial_mode
+	if not training and not tutorial_chrome_active:
+		return
+	tutorial_chrome_active = training
+	var lesson := sim.tutorial_step
+	var in_bowl := training and play_visible
+	var in_draft := training and draft.visible
+	var ready := sim.tutorial_ready_timer > 0.0
+	var cue := sim.tutorial_cue
+	var guided_boss := lesson == 5 and not sim.tutorial_boss_parried and sim.tutorial_launch_locked()
+	tutorial_skip.visible = training and tutorial_can_skip
+	tutorial_guide.panel.visible = in_bowl
+	tutorial_build.panel.visible = in_draft
+	tutorial_draft_prompt.visible = in_draft
+	tutorial_tap.visible = in_bowl and cue
+	tutorial_note.visible = in_bowl and lesson == 3
+	tutorial_launch_frame.visible = in_bowl and lesson == 2
+	tutorial_parry_frame.visible = in_bowl and (lesson == 3 or cue)
+	tutorial_parry_frame.add_theme_stylebox_override("panel", training_gold_outline if cue else training_outline)
+	goal_label.modulate = GOLD if cue or ready else Color.WHITE
+	goal_label.add_theme_font_size_override("font_size", 32 if training and not ready else 36)
+	timer_label.add_theme_font_size_override("font_size", 22 if training else T.TIMER_FONT)
+	wave_label.add_theme_font_size_override("font_size", 26 if training else 27)
+	wave_label.size.x = 210.0 if training else T.WAVE_LABEL.size.x
+	if not training:
+		return
+	wave_label.text = "TUTORIAL %d/5" % lesson
+	timer_label.text = "TRAINING BOWL"
+	timer_label.visible = in_bowl and lesson <= 3
+	score_label.hide()
+	if in_draft:
+		draft_title.text = "STEP 4/5 - BOLT A RIM WEAPON"
+	if not in_bowl:
+		return
+	var instruction := ""
+	match lesson:
+		1:
+			instruction = "DRAG BACK & RELEASE TO SMASH THE POT (+350 SPIN LIFE)"
+		2:
+			goal_label.text = "KILLS RELOAD YOUR LAUNCH"
+			instruction = "LAUNCH BAR = RELOAD TIMER  |  KILLS REFILL IT INSTANTLY"
+		3:
+			goal_label.text = "TAP NOW TO PARRY!" if cue else "PARRY RED-FLASH LUNGES"
+			instruction = "TAP RIGHT AS AN ENEMY FLASHES RED & LUNGES (+900 SPIN & DMG)"
+			overdrive_label.hide()
+		5:
+			if ready:
+				goal_label.text = "YOU'RE READY!"
+				instruction = "STARTING REAL RUN - SURVIVE 3 BOWLS & BEAT ALL 3 BOSSES"
+			elif sim.tutorial_boss_parried:
+				goal_label.text = "DEFEAT THE BOSS"
+				instruction = "LAUNCH & SLASH TO FINISH BONE REGENT!"
+			else:
+				goal_label.text = "TAP NOW TO PARRY THE BOSS!" if cue else "SKULLS ARE FUEL - DEFEAT THE BOSS"
+				instruction = "BOSS FLASHING RED - TAP RIGHT AS IT CHARGES (+1200 SPIN)!" if guided_boss else "SKULLS ARE FUEL! EASY 1-HIT KILLS THAT REFUEL SPIN (+240)"
+	set_hint_visual(tutorial_guide.icon, tutorial_guide.label, int(lesson == 3 or guided_boss), art)
+	tutorial_guide.label.text = instruction
+	tutorial_guide.panel.add_theme_stylebox_override("panel", training_ready_style if ready else training_guide_style)
+	tutorial_tap.position = Vector2(sim.position.x - 100.0, clampf(sim.position.y + 76.0, 268.0, 912.0) - 24.0)
+
 func target_at(point: Vector2, sim: Sim, guard: float) -> int:
+	if sim.tutorial_mode and tutorial_can_skip and T.TUTORIAL_SKIP_RECT.has_point(point):
+		return SKIP_TUTORIAL
 	if sim.phase == T.Phase.DRAFT:
 		for index in T.CARD_COUNT:
 			if card_rect(index).has_point(point):
@@ -620,6 +753,8 @@ func target_at(point: Vector2, sim: Sim, guard: float) -> int:
 				return CORE_TARGET + core_id
 		if restart_rect().has_point(point):
 			return RESTART
+		if T.END_TUTORIAL_RECT.has_point(point):
+			return REPLAY_TUTORIAL
 		if share_card.visible and not share_card.disabled and share_card.get_rect().has_point(point):
 			return SHARE_CARD
 		if save_card.visible and not save_card.disabled and save_card.get_rect().has_point(point):
@@ -687,6 +822,9 @@ static func style(fill: Color, edge: Color, radius: int, width: int) -> StyleBox
 
 func update_draft(sim: Sim, art: Art) -> void:
 	draft_title.text = "BOSS SLAIN - FORGE & DESCEND" if sim.post_boss_draft else "BOLT A RIM WEAPON"
+	draft_title.size = Vector2(664, 56) if sim.tutorial_mode else T.DRAFT_TITLE.size
+	draft_title.add_theme_font_size_override("font_size", 32 if sim.tutorial_mode else 34)
+	reforge_button.visible = not sim.tutorial_mode
 	last_hand = sim.draft_hand.duplicate()
 	last_socket = sim.target_socket
 	last_reforge = sim.draft_rerolled

@@ -252,7 +252,7 @@ function makeDom({ href = "https://example.test/play/?ref=t25&qa_bowl=2&qa_phase
   let copied = null;
   const events = [];
   const env = makeDom({
-    href: "https://example.test/play/?ref=m5&core=surge&qa_fps=1&qa_unlock=1&qa_hints=1&qa_core=glass#arena",
+    href: "https://example.test/play/?ref=m5&core=surge&qa_fps=1&qa_unlock=1&qa_hints=1&qa_core=glass&qa_tutorial=1#arena",
     clipboard: {
       writeText(text) {
         copied = text;
