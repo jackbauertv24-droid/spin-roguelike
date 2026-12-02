@@ -19,7 +19,9 @@ const glob = g => new RegExp('^' + g.split('**').map(p => p.split('*').map(s => 
 const changed = [...new Set([
   ...sh(`git diff --name-only ${base}...HEAD`).split('\n'),
   ...sh('git status --porcelain --untracked-files=all').split('\n').map(l => l.slice(3)),
-].filter(f => f && !/\.(uid|import)$/.test(f) && !f.startsWith('scratch/')))];
+].filter(f => f && !/\.(uid|import)$/.test(f) && !f.startsWith('scratch/')))]
+  // Files identical to the base (e.g. brought in by merging main into the task branch) are not the task's changes.
+  .filter(f => { try { execSync(`git diff --quiet ${base} -- '${f}'`, { cwd: wt, stdio: 'ignore' }); return false; } catch { return true; } });
 
 // 1. Agent run finished cleanly (exit 0, no output-length stop).
 if (runDir) gate('agent-finished', () => {
