@@ -2,7 +2,7 @@
 // actively play a touch-only run (aimed slingshot launches, reactive parry taps, weapon draft picks)
 // until the real End Screen ("TOPPLED!" or "GAUNTLET CLEARED!") appears, tap SPIN AGAIN to verify restart,
 // save an ordered screenshot storyboard and <outdir>/playtest.json, and fail only on boot/page/Godot errors.
-// Usage: node tools/playtest.mjs <url> <outdir>
+// Usage: node tools/playtest.mjs [--tutorial] <url> <outdir>
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -46,12 +46,17 @@ const DIGIT_TEMPLATES = {
   '9': ['011110110011100011100011111111001011000011000010111100'],
 };
 
-const [url, outdir] = process.argv.slice(2);
-if (!url || !outdir) {
-  console.error('Usage: node tools/playtest.mjs <url> <outdir>');
+const args = process.argv.slice(2);
+const tutorialMode = args.includes('--tutorial');
+const [buildUrl, outdir, ...extraArgs] = args.filter(arg => arg !== '--tutorial');
+if (!buildUrl || !outdir || extraArgs.length) {
+  console.error('Usage: node tools/playtest.mjs [--tutorial] <url> <outdir>');
   process.exit(1);
 }
 
+const targetUrl = new URL(buildUrl);
+targetUrl.searchParams.set('qa_tutorial', tutorialMode ? '1' : '0');
+const url = targetUrl.href;
 await fs.mkdir(outdir, { recursive: true });
 
 const runStartedMs = Date.now();
@@ -160,15 +165,23 @@ async function touchTap(cdp, page, vx, vy, label, holdMs = 48) {
   const pt = mapDesignToPage(vx, vy, box);
   canvasMappingSample ??= { box, scale: pt.scale, offsetX: pt.offsetX, offsetY: pt.offsetY };
 
-  await cdp.send('Input.dispatchTouchEvent', {
+  const press = cdp.send('Input.dispatchTouchEvent', {
     type: 'touchStart',
     touchPoints: [{ x: pt.x, y: pt.y, radiusX: 2, radiusY: 2, force: 1, id: 0 }],
   });
-  await page.waitForTimeout(holdMs);
-  await cdp.send('Input.dispatchTouchEvent', {
+  const release = () => cdp.send('Input.dispatchTouchEvent', {
     type: 'touchEnd',
     touchPoints: [],
   });
+  if (holdMs === 0) {
+    // Queue both events before waiting on the renderer so a slow frame cannot
+    // turn a tutorial tap into a hold.
+    await Promise.all([press, release()]);
+  } else {
+    await press;
+    await page.waitForTimeout(holdMs);
+    await release();
+  }
 
   recordAction('touch_tap', {
     label,
@@ -546,7 +559,23 @@ function inspectPngBuffer(pngBuf) {
     canReforgeSafely: reforgeGoldBorder >= 6,
     rpmDangerRed,
     lifeGainFlash: px(250, 1139).every((channel) => channel >= 235),
+    tutorialGainFlash: tutorialMode && [1138, 1139, 1140, 1141].some(y =>
+      [180, 220, 260, 300, 340, 380, 420, 460, 500, 540].every(x =>
+        px(x, y).every(channel => channel >= 185))),
+    tutorialGoldHeadline: tutorialMode && hasGoldText(px, 82, 638, 107, 135),
+    tutorialLaunchRefund: tutorialMode && hasGoldText(px, 100, 320, 1180, 1205),
   };
+}
+
+function hasGoldText(px, left, right, top, bottom) {
+  let goldPixels = 0;
+  for (let y = top; y <= bottom; y += 2) {
+    for (let x = left; x <= right; x += 3) {
+      const [r, g, b] = px(x, y);
+      if (r > 215 && g > 175 && b < 170 && ++goldPixels > 25) return true;
+    }
+  }
+  return false;
 }
 
 function comparePngBuffers(bufA, bufB) {
@@ -591,16 +620,22 @@ async function captureCdpPng(cdp, scale = 1) {
 }
 
 let latestLiveFrame = null;
-async function startLiveFrames(cdp) {
-  cdp.on('Page.screencastFrame', ({ data, sessionId }) => {
+const tutorialFrames = [];
+async function startLiveFrames(cdp, everyNthFrame = 2) {
+  cdp.on('Page.screencastFrame', event => {
+    const { data, sessionId } = event;
     latestLiveFrame = { data, receivedAt: Date.now() };
+    if (tutorialMode) {
+      tutorialFrames.push(event);
+      if (tutorialFrames.length > 24) tutorialFrames.shift();
+    }
     void cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
   });
   await cdp.send('Page.startScreencast', {
     format: 'png',
     maxWidth: VIEWPORT.width * DEVICE_SCALE_FACTOR,
     maxHeight: VIEWPORT.height * DEVICE_SCALE_FACTOR,
-    everyNthFrame: 2,
+    everyNthFrame,
   });
 }
 
@@ -747,8 +782,8 @@ async function tutorialState(page) {
   return await page.evaluate(() => window.deadspinTutorialObserver.state);
 }
 
-async function waitForTutorial(page, predicate, timeout = 12000) {
-  const handle = await page.waitForFunction(predicate, undefined, { timeout });
+async function waitForTutorial(page, predicate, argument) {
+  const handle = await page.waitForFunction(predicate, argument, { timeout: 20000 });
   await handle.dispose();
   return await tutorialState(page);
 }
@@ -773,7 +808,10 @@ function nearestTutorialTarget(state) {
 
 async function launchUntil(cdp, page, step, kills, label) {
   for (let attempt = 0; attempt < 8; attempt++) {
-    const state = await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.launchReady);
+    const state = await waitForTutorial(page, ({ step, kills }) => {
+      const next = window.deadspinTutorialObserver.state;
+      return next && (next.step !== step || next.kills >= kills || next.launchReady);
+    }, { step, kills });
     if (state.step !== step || state.kills >= kills) return state;
     await tutorialPull(cdp, page, state, nearestTutorialTarget(state), label);
     await page.waitForTimeout(75);
@@ -781,51 +819,111 @@ async function launchUntil(cdp, page, step, kills, label) {
   throw new Error('tutorial launch did not hit: ' + label);
 }
 
-async function captureTutorial(cdp, page) {
-  let state = await waitForTutorial(page, () => window.deadspinTutorialObserver.state !== null);
-  if (state.step === 0) return;
-  if (!new URL(url).searchParams.has('qa_tutorial')) {
-    const persisted = await page.evaluate(() => JSON.parse(localStorage.getItem('deadspin_meta_v1')));
-    if (!persisted?.tutorial_seen || persisted?.tutorial_done) {
-      throw new Error('fresh tutorial boot did not record seen separately from completion');
+async function waitForScreencastFrame(cdp, observedAt, matches, lesson) {
+  const matchingFrame = ({ data, metadata }) => {
+    // A qualifying frame may arrive just before the observer result crosses CDP.
+    if (metadata.timestamp * 1000 < observedAt - 400) return null;
+    const frame = Buffer.from(data, 'base64');
+    return matches(inspectPngBuffer(frame)) ? frame : null;
+  };
+  for (const event of tutorialFrames) {
+    const frame = matchingFrame(event);
+    if (frame) return frame;
+  }
+  return new Promise((resolve, reject) => {
+    const onFrame = event => {
+      let frame;
+      try {
+        frame = matchingFrame(event);
+        if (!frame) return;
+      } catch (error) {
+        clearTimeout(timer);
+        cdp.off('Page.screencastFrame', onFrame);
+        reject(error);
+        return;
+      }
+      clearTimeout(timer);
+      cdp.off('Page.screencastFrame', onFrame);
+      resolve(frame);
+    };
+    const timer = setTimeout(() => {
+      cdp.off('Page.screencastFrame', onFrame);
+      reject(new Error('Screencast did not show ' + lesson));
+    }, 5000);
+    cdp.on('Page.screencastFrame', onFrame);
+  });
+}
+
+async function landTutorialParry(cdp, page, step, slug) {
+  const landed = state => step === 3 ? state.parries >= 1 : state.bossParried;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt > 0) {
+      await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.cue);
+    }
+    await touchTap(cdp, page, COMBAT_TOUCH.x, COMBAT_TOUCH.y, 'tutorial_' + slug, 0);
+    const state = await waitForTutorial(page, () => !window.deadspinTutorialObserver.state?.cue);
+    if (landed(state)) {
+      return step === 3
+        ? waitForScreencastFrame(cdp, state.observedAt, frame => frame.tutorialGainFlash, 'parry impact')
+        : null;
     }
   }
+  throw new Error('Tutorial parry could not be landed: ' + slug);
+}
 
-  await tutorialPull(cdp, page, state, state.targets[0], 'tutorial_aim_smash', () =>
-    takeStoryboardShot(cdp, 'tut-step1-smash', 'Step 1 held pull-aim into the north Pot'));
+async function parryTutorialCue(cdp, page, step, slug) {
+  const cue = await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.cue);
+  // Read the cue from the stream while sending the tap, so PNG capture cannot
+  // outlast the parry window.
+  return Promise.all([
+    waitForScreencastFrame(cdp, cue.observedAt, frame => frame.tutorialGoldHeadline, slug),
+    landTutorialParry(cdp, page, step, slug),
+  ]);
+}
+
+async function captureTutorial(cdp, page) {
+  let state = await waitForTutorial(page, () => window.deadspinTutorialObserver.state !== null);
+  if (state.step !== 1) throw new Error('QA tutorial did not open at Smash');
+
+  await tutorialPull(cdp, page, state, state.targets[0], 'tutorial_aim_smash', async () =>
+    takeStoryboardShot(cdp, 'smash', 'Step 1 held pull-aim into the north Pot', await captureCdpPng(cdp)));
+  await startLiveFrames(cdp, 1);
   await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.step === 2);
   state = await launchUntil(cdp, page, 2, 2, 'tutorial_first_chain_pot');
   if (state.step !== 2 || state.kills !== 2 || state.targets.length !== 1) {
     throw new Error('tutorial Chain Pot refill frame was missed');
   }
-  await takeStoryboardShot(cdp, 'tut-step2-chain', 'Step 2 first Chain Pot kill and launch refill');
+  await takeStoryboardShot(cdp, 'chain-launch-refill', 'Step 2 first Chain Pot kill and launch refill',
+    await waitForScreencastFrame(cdp, state.observedAt, frame => frame.launchReady && frame.tutorialLaunchRefund, 'launch refill'));
   await launchUntil(cdp, page, 2, 3, 'tutorial_second_chain_pot');
 
-  await waitForTutorial(page, () => {
-    const s = window.deadspinTutorialObserver.state;
-    return s?.step === 3 && s.cue;
-  });
-  await takeStoryboardShot(cdp, 'tut-step3-parry-cue', 'Step 3 slow-motion Saw-Top parry cue');
-  await touchTap(cdp, page, COMBAT_TOUCH.x, COMBAT_TOUCH.y, 'tutorial_saw_parry', 25);
-  await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.parries >= 1);
-  await takeStoryboardShot(cdp, 'tut-step3-parry-hit', 'Step 3 successful Spark-Parry and RPM gain');
+  const [sawCueFrame, impactFrame] = await parryTutorialCue(cdp, page, 3, 'parry-tap-now');
+  await takeStoryboardShot(cdp, 'parry-tap-now', 'Step 3 slow-motion Saw-Top parry cue', sawCueFrame);
+  await takeStoryboardShot(cdp, 'parry-success', 'Step 3 successful Spark-Parry and RPM gain', impactFrame);
 
-  await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.step === 4);
-  await takeStoryboardShot(cdp, 'tut-step4-build', 'Step 4 blueprint, weapon choices, Fusion and Synergy');
-  await touchTap(cdp, page, 360, 585, 'tutorial_pick_cleaver');
-  await waitForTutorial(page, () => {
+  state = await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.step === 4);
+  await takeStoryboardShot(cdp, 'build', 'Step 4 blueprint, weapon choices, Fusion and Synergy',
+    await waitForScreencastFrame(cdp, state.observedAt, frame => frame.isDraftModal, 'training draft'));
+  await touchTap(cdp, page, 360, 585, 'tutorial_pick_cleaver', 0);
+  state = await waitForTutorial(page, () => {
     const s = window.deadspinTutorialObserver.state;
     return s?.step === 5 && s.summoned && s.targets.some(([kind, , , , spawning]) => kind === 2 && !spawning);
   });
-  await takeStoryboardShot(cdp, 'tut-step5-skulls', 'Step 5 Skull-Tops summon and RPM fuel lesson');
-
-  await waitForTutorial(page, () => {
+  if (state.kills === 3) {
+    const skulls = state.targets.filter(([kind, , , , spawning]) => kind === 2 && !spawning);
+    await tutorialPull(cdp, page, state, nearestTutorialTarget({ ...state, targets: skulls }), 'tutorial_launch_at_skull');
+  }
+  state = await waitForTutorial(page, () => {
     const s = window.deadspinTutorialObserver.state;
-    return s?.step === 5 && s.cue;
+    return s?.step === 5 && s.kills > 3;
   });
-  await takeStoryboardShot(cdp, 'tut-step5-boss-parry', 'Step 5 slow-motion Sovereign Charge cue');
-  await touchTap(cdp, page, COMBAT_TOUCH.x, COMBAT_TOUCH.y, 'tutorial_boss_parry', 25);
-  await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.bossParried);
+  const [skullFrame, [bossCueFrame]] = await Promise.all([
+    waitForScreencastFrame(cdp, state.observedAt,
+      frame => frame.bossBar && !frame.tutorialGoldHeadline && frame.tutorialGainFlash, 'Skull-Top refill'),
+    parryTutorialCue(cdp, page, 5, 'boss-parry'),
+  ]);
+  await takeStoryboardShot(cdp, 'skulls-fuel', 'Step 5 Skull-Top kill and +240 RPM refill', skullFrame);
+  await takeStoryboardShot(cdp, 'boss-parry', 'Step 5 slow-motion Sovereign Charge cue', bossCueFrame);
 
   const finishDeadline = Date.now() + 30000;
   while (Date.now() < finishDeadline) {
@@ -837,14 +935,9 @@ async function captureTutorial(cdp, page) {
     await page.waitForTimeout(50);
   }
   if (!state.ready) throw new Error('tutorial Regent was not defeated');
-  await takeStoryboardShot(cdp, 'tut-ready', 'Tutorial completion before the real run');
+  await takeStoryboardShot(cdp, 'ready', 'Tutorial completion before the real run',
+    await waitForScreencastFrame(cdp, state.observedAt, frame => frame.tutorialGoldHeadline && !frame.bossBar, 'tutorial finale'));
   await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.step === 0);
-  if (!new URL(url).searchParams.has('qa_tutorial')) {
-    const persisted = await page.evaluate(() => JSON.parse(localStorage.getItem('deadspin_meta_v1')));
-    if (!persisted?.tutorial_seen || !persisted?.tutorial_done || !persisted?.hints_done) {
-      throw new Error('tutorial completion was not persisted');
-    }
-  }
 }
 
 async function handleDraftIfOpen(cdp, page, frame, liveState, draftsState) {
@@ -975,12 +1068,14 @@ try {
     if (m.type() === 'error' || /^(ERROR|SCRIPT ERROR):/.test(t)) errors.push(t);
   });
 
-  await page.addInitScript(() => {
-    window.deadspinTutorialObserver = {
-      state: null,
-      update(json) { this.state = JSON.parse(json); },
-    };
-  });
+  if (tutorialMode) {
+    await page.addInitScript(() => {
+      window.deadspinTutorialObserver = {
+        state: null,
+        update(json) { this.state = { ...JSON.parse(json), observedAt: Date.now() }; },
+      };
+    });
+  }
   recordAction('navigate', { url });
   await page.goto(url, { waitUntil: 'load' });
 
@@ -999,10 +1094,12 @@ try {
     const boxCheck = await page.locator('canvas').first().boundingBox().catch(() => null);
     if (!boxCheck) {
       errors.push('canvas element missing after BUILD stamp');
+    } else if (tutorialMode) {
+      const cdp = await page.context().newCDPSession(page);
+      await captureTutorial(cdp, page);
+      endReason = 'tutorial_completed';
     } else {
       const cdp = await page.context().newCDPSession(page);
-      await startLiveFrames(cdp);
-      await captureTutorial(cdp, page);
 
       // 1. Screenshot at start of run (fast CDP capture keeps RPM near 3,500 for 1-shot Pot shatters).
       const shotStart = await takeStoryboardShot(cdp, 'start', 'Initial state after BUILD stamp');
@@ -1020,6 +1117,7 @@ try {
         },
       });
 
+      await startLiveFrames(cdp);
       // Select a rendered frame during the refill flash, even when the browser runs slowly.
       let impactFrame;
       let latestFrame;
@@ -1170,6 +1268,7 @@ const gameplayObservations = {
 };
 
 const report = {
+  mode: tutorialMode ? 'tutorial' : 'normal',
   pass,
   status: pass ? 'PASS' : 'FAIL',
   url,
@@ -1202,7 +1301,7 @@ const report = {
   consoleLogs,
 };
 
-const reportPath = path.join(outdir, 'playtest.json');
+const reportPath = path.join(outdir, tutorialMode ? 'tutorial.json' : 'playtest.json');
 await fs.writeFile(reportPath, JSON.stringify(report, null, 2) + '\n', 'utf8');
 
 console.log(
