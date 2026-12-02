@@ -49,7 +49,8 @@ func _ready() -> void:
 		JavaScriptBridge.eval(FileAccess.get_file_as_string("res://scripts/result_share.js"), true)
 		browser_actions = JavaScriptBridge.get_interface("deadspinResultShare")
 		browser_finish = JavaScriptBridge.create_callback(on_browser_finish)
-		tutorial_observer = JavaScriptBridge.get_interface("deadspinTutorialObserver")
+		if JavaScriptBridge.eval("typeof window.deadspinTutorialObserver?.update") == "function":
+			tutorial_observer = JavaScriptBridge.get_interface("deadspinTutorialObserver")
 	load_meta()
 	equipped_core = int(meta.selected)
 	restart(true)
