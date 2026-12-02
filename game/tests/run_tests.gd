@@ -26,6 +26,7 @@ func run() -> void:
 	test_spawns_and_waves()
 	test_hazards()
 	test_hazard_hints()
+	test_hazard_rpm_spacing()
 	test_boss_mechanics()
 	test_builds()
 	test_new_weapons()
@@ -1255,6 +1256,36 @@ func test_hazard_hints() -> void:
 	expect((not game.hud.hazard_hint.visible or game.hud.hazard_hint_label.text != T.HAZARD_HINTS[T.Hazard.MAGNET])
 		and pops[0] == 2,
 		"a second drain still signals spin loss while its first-encounter label stays seen")
+	game.free()
+
+func test_hazard_rpm_spacing() -> void:
+	var game := Main.instantiate()
+	root.add_child(game)
+	game.sim.sim_time = T.OPENING_OIL_HINT_TIME
+	game.refresh(0.0)
+	var hint: Control = game.hud.hazard_hint
+	var gain: Label = game.hud.gain_label
+	var impact := hint.get_global_rect().get_center()
+	game.sim.kill_gain.emit(impact, 70.0)
+	game.sim.hazard_spin_loss.emit(impact + Vector2.DOWN * 22.0)
+	var loss: Label = game.art.label_pool[game.art.label_cursor].node
+	game.refresh(0.0)
+	expect(hint.visible and gain.visible and gain.text == "+70 RPM"
+		and loss.visible and loss.text == "-RPM", "the oil hint and both RPM pops stay visible")
+	expect(gain.get_global_rect().end.y <= hint.get_global_rect().position.y - 8.0
+		and loss.get_global_rect().end.y <= hint.get_global_rect().position.y - 8.0,
+		"overlapping pops clear the hint with room for the text outlines")
+	var clear_during_flight := true
+	for _frame in 48:
+		game.refresh(DT)
+		clear_during_flight = clear_during_flight and not gain.get_global_rect().intersects(hint.get_global_rect())
+	expect(clear_during_flight and gain.visible and gain.position.y > hint.get_rect().end.y,
+		"gain clears the oil hint throughout its flight and arrives at the life bar")
+	var clear_impact := impact - Vector2(0.0, 150.0)
+	game.sim.kill_gain.emit(clear_impact, 350.0)
+	game.refresh(0.0)
+	expect(gain.get_global_rect().get_center().is_equal_approx(clear_impact),
+		"a gain whose natural position clears the hint stays at the impact")
 	game.free()
 
 func test_life_feedback() -> void:

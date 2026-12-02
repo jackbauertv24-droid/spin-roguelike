@@ -246,7 +246,7 @@ func reset(sim: Sim) -> void:
 	drain_pull = sprite(dynamic, AIM_MARKER, 6, Vector2.ZERO)
 	player_marker = make_player_marker()
 	sim.hazard_spin_loss.connect(func(point: Vector2) -> void:
-		floating_label(point + Vector2.UP * 22.0, "-RPM", Color("#ff625e"), 26))
+		floating_label(point + Vector2.UP * 22.0, "-RPM", Color("#ff625e"), 26, true))
 	sim.impact.connect(spark)
 	sim.enemy_damaged.connect(on_enemy_damaged)
 	sim.shattered.connect(shatter)
@@ -649,7 +649,7 @@ func on_parry_landed(point: Vector2, gain: int, boss: bool) -> void:
 			Vector2.ONE * 0.46, Vector2.ONE * 0.16, tint, 0.18)
 	var text := ("BOSS PARRY! +%d" if boss else "PARRY! +%d") % gain
 	var color := Color("#ffe082") if boss else Color("#2ce8f5")
-	floating_label(point + Vector2(-72, -32), text, color, 25 if boss else 23)
+	floating_label(point + Vector2(-72, -32), text, color, 25 if boss else 23, true)
 
 func parry_effect(result: StringName, point: Vector2) -> void:
 	if result != &"whiff":
@@ -657,7 +657,7 @@ func parry_effect(result: StringName, point: Vector2) -> void:
 	var base_ring := scale_for(PARRY, T.PARRY_SIZE)
 	emit_particle(PARRY, point, Vector2.ZERO, 0.0, -4.0,
 		base_ring, base_ring * T.PARRY_WHIFF_END_SCALE, Color(0.75, 0.42, 0.45), T.PARRY_FIZZLE_TIME)
-	floating_label(point + Vector2(-42, -18), "-200 RPM", Color(0.86, 0.48, 0.50), 18)
+	floating_label(point + Vector2(-42, -18), "-200 RPM", Color(0.86, 0.48, 0.50), 18, true)
 
 func on_enemy_damaged(enemy: Enemy, point: Vector2, amount: float, overdrive: bool, status_tick: bool) -> void:
 	if not status_tick and enemy != null:
@@ -686,7 +686,23 @@ func on_enemy_damaged(enemy: Enemy, point: Vector2, amount: float, overdrive: bo
 		return
 	floating_label(point, "%d" % roundi(amount), Color("#ffe082") if overdrive else Color.WHITE, 24)
 
-func floating_label(point: Vector2, message: String, color: Color, font_size := 24) -> Vector2i:
+static func position_clear_of_hint(bounds: Rect2, hint: Rect2) -> Vector2:
+	# Leave room for the font outline and a small gap above the panel.
+	var clearance := hint.grow(8.0)
+	if bounds.intersects(clearance):
+		return Vector2(bounds.position.x, clearance.position.y - bounds.size.y)
+	return bounds.position
+
+func keep_rpm_pops_clear(hint: Rect2) -> void:
+	var local_hint := effects.get_global_transform().affine_inverse() * hint
+	for slot in label_pool:
+		if slot.active and slot.rpm_feedback:
+			var popup: Label = slot.node
+			var bounds := Rect2(popup.position, popup.size.max(popup.get_minimum_size()))
+			popup.position = position_clear_of_hint(bounds, local_hint)
+
+func floating_label(point: Vector2, message: String, color: Color, font_size := 24,
+		rpm_feedback := false) -> Vector2i:
 	if label_pool.is_empty():
 		return Vector2i(-1, 0)
 	var chosen := -1
@@ -709,6 +725,7 @@ func floating_label(point: Vector2, message: String, color: Color, font_size := 
 	lbl.visible = true
 	slot.active = true
 	slot.gen = label_gen
+	slot.rpm_feedback = rpm_feedback
 	slot.elapsed = 0.0
 	slot.duration = T.POPUP_TIME
 	slot.start_pos = point
