@@ -778,6 +778,8 @@ function buildReboundPull(prevPull, offsetRad = 0.38, pullPx = 178) {
 }
 
 
+const TUTORIAL_TOUCH = { x: 360, y: 900 };
+
 async function tutorialState(page) {
   return await page.evaluate(() => window.deadspinTutorialObserver.state);
 }
@@ -793,10 +795,10 @@ async function tutorialPull(cdp, page, state, target, slug, onHeld) {
   const [, x, y] = target;
   const distance = Math.hypot(x - px, y - py) || 1;
   const to = {
-    x: COMBAT_TOUCH.x - 178 * (x - px) / distance,
-    y: COMBAT_TOUCH.y - 178 * (y - py) / distance,
+    x: Math.round(TUTORIAL_TOUCH.x - (178 * (x - px)) / distance),
+    y: Math.round(TUTORIAL_TOUCH.y - (178 * (y - py)) / distance),
   };
-  await touchDrag(cdp, page, COMBAT_TOUCH, to, slug,
+  await touchDrag(cdp, page, TUTORIAL_TOUCH, to, slug,
     { steps: 3, stepMs: 8, preReleaseMs: onHeld ? 55 : 8, onHeld });
 }
 
@@ -807,14 +809,27 @@ function nearestTutorialTarget(state) {
 }
 
 async function launchUntil(cdp, page, step, kills, label) {
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const state = await waitForTutorial(page, ({ step, kills }) => {
-      const next = window.deadspinTutorialObserver.state;
-      return next && (next.step !== step || next.kills >= kills || next.launchReady);
-    }, { step, kills });
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const state = await waitForTutorial(
+      page,
+      ({ targetStep, targetKills }) => {
+        const s = window.deadspinTutorialObserver.state;
+        return Boolean(s && (s.step !== targetStep || s.kills >= targetKills || s.launchReady));
+      },
+      { targetStep: step, targetKills: kills }
+    );
     if (state.step !== step || state.kills >= kills) return state;
+    if (!state.targets?.length) {
+      await page.waitForTimeout(40);
+      continue;
+    }
     await tutorialPull(cdp, page, state, nearestTutorialTarget(state), label);
-    await page.waitForTimeout(75);
+    const hitDeadline = Date.now() + 380;
+    while (Date.now() < hitDeadline) {
+      const cur = await tutorialState(page);
+      if (!cur || cur.step !== step || cur.kills >= kills) return cur;
+      await page.waitForTimeout(25);
+    }
   }
   throw new Error('tutorial launch did not hit: ' + label);
 }
@@ -856,17 +871,24 @@ async function waitForScreencastFrame(cdp, observedAt, matches, lesson) {
 
 async function landTutorialParry(cdp, page, step, slug) {
   const landed = state => step === 3 ? state.parries >= 1 : state.bossParried;
-  for (let attempt = 0; attempt < 4; attempt++) {
-    if (attempt > 0) {
-      await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.cue);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const cue = await waitForTutorial(page, targetStep => {
+      const current = window.deadspinTutorialObserver.state;
+      return current && (current.step !== targetStep || current.cue);
+    }, step);
+    if (cue.step === step && !landed(cue)) {
+      await touchTap(cdp, page, TUTORIAL_TOUCH.x, TUTORIAL_TOUCH.y, 'tutorial_' + slug, 0);
     }
-    await touchTap(cdp, page, COMBAT_TOUCH.x, COMBAT_TOUCH.y, 'tutorial_' + slug, 0);
-    const state = await waitForTutorial(page, () => !window.deadspinTutorialObserver.state?.cue);
+    const state = await waitForTutorial(page, targetStep => {
+      const current = window.deadspinTutorialObserver.state;
+      return current && (current.step !== targetStep || !current.cue);
+    }, step);
     if (landed(state)) {
       return step === 3
         ? waitForScreencastFrame(cdp, state.observedAt, frame => frame.tutorialGainFlash, 'parry impact')
         : null;
     }
+    if (state.step !== step) break;
   }
   throw new Error('Tutorial parry could not be landed: ' + slug);
 }
@@ -888,6 +910,7 @@ async function captureTutorial(cdp, page) {
   await tutorialPull(cdp, page, state, state.targets[0], 'tutorial_aim_smash', async () =>
     takeStoryboardShot(cdp, 'smash', 'Step 1 held pull-aim into the north Pot', await captureCdpPng(cdp)));
   await startLiveFrames(cdp, 1);
+  await launchUntil(cdp, page, 1, 1, 'tutorial_step1_smash');
   await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.step === 2);
   state = await launchUntil(cdp, page, 2, 2, 'tutorial_first_chain_pot');
   if (state.step !== 2 || state.kills !== 2 || state.targets.length !== 1) {
@@ -928,13 +951,18 @@ async function captureTutorial(cdp, page) {
   const finishDeadline = Date.now() + 30000;
   while (Date.now() < finishDeadline) {
     state = await tutorialState(page);
-    if (state.ready) break;
+    if (!state || state.ready || state.step === 0) break;
     if (state.step !== 5) throw new Error('tutorial finale advanced before capture');
     const regent = state.targets.find(([kind]) => kind === 3);
-    if (state.launchReady && regent) await tutorialPull(cdp, page, state, regent, 'tutorial_finish_regent');
-    await page.waitForTimeout(50);
+    if (state.launchReady && regent) {
+      await tutorialPull(cdp, page, state, regent, 'tutorial_finish_regent');
+    } else if (regent) {
+      const dist = Math.hypot(regent[1] - state.player[0], regent[2] - state.player[1]);
+      if (dist <= 165) await touchTap(cdp, page, TUTORIAL_TOUCH.x, TUTORIAL_TOUCH.y, 'tutorial_regent_followup_parry', 0);
+    }
+    await page.waitForTimeout(45);
   }
-  if (!state.ready) throw new Error('tutorial Regent was not defeated');
+  if (!state?.ready) throw new Error('tutorial Regent was not defeated');
   await takeStoryboardShot(cdp, 'ready', 'Tutorial completion before the real run',
     await waitForScreencastFrame(cdp, state.observedAt, frame => frame.tutorialGoldHeadline && !frame.bossBar, 'tutorial finale'));
   await waitForTutorial(page, () => window.deadspinTutorialObserver.state?.step === 0);
