@@ -25,6 +25,7 @@ func run() -> void:
 	test_weapons()
 	test_spawns_and_waves()
 	test_hazards()
+	test_hazard_hints()
 	test_boss_mechanics()
 	test_builds()
 	test_new_weapons()
@@ -907,7 +908,7 @@ func test_cores_and_meta() -> void:
 	expect(RunSeed.parse_meta("") == RunSeed.default_meta(), "empty meta returns default")
 	expect(RunSeed.parse_meta("{bad json") == RunSeed.default_meta(), "corrupt JSON meta returns default")
 	var roundtrip := RunSeed.parse_meta(RunSeed.serialize_meta({"version": 1, "unlocked": [3, 1], "selected": 3, "hints_done": true}))
-	expect(roundtrip == {"version": 1, "unlocked": [0, 1, 3], "selected": 3, "hints_done": true},
+	expect(roundtrip == {"version": 1, "unlocked": [0, 1, 3], "selected": 3, "hints_done": true, "hazards_seen": []},
 		"meta serializer preserves unlocked cores, ensures Brass, and keeps valid selection")
 	var locked_sel := RunSeed.parse_meta('{"version":1,"unlocked":[0,1],"selected":2,"hints_done":false}')
 	expect(int(locked_sel.selected) == 0, "locked selection falls back to Brass")
@@ -1217,6 +1218,44 @@ func test_opening_assist() -> void:
 	expect(not sim.guide_pending and not sim.opening_assist, "QA zero suppresses guide and assist")
 	sim.configure_opening(true, 1)
 	expect(sim.guide_pending and sim.opening_assist, "QA one forces guide and assist")
+
+func test_hazard_hints() -> void:
+	var game := Main.instantiate()
+	root.add_child(game)
+	expect(game.hud.goal_panel.visible and game.art.player_marker.visible and not game.hud.hazard_hint.visible,
+		"first frame preserves the goal and YOU before the floor hint")
+	game.sim.sim_time = T.OPENING_OIL_HINT_TIME
+	game.refresh(0.0)
+	expect(game.hud.hazard_hint.visible and game.hud.hazard_hint_label.text == T.HAZARD_HINTS[T.Hazard.OIL],
+		"the oil slick is explained during the opening even without movement")
+	game.meta = RunSeed.parse_meta(RunSeed.serialize_meta(game.meta))
+	game.restart()
+	game.sim.sim_time = T.OPENING_OIL_HINT_TIME
+	game.refresh(0.0)
+	expect(not game.hud.hazard_hint.visible and game.meta.hazards_seen == [T.Hazard.OIL],
+		"the oil hint stays seen across serialization and restart")
+	game.sim.wave = 2
+	game.sim.start_bowl()
+	var first: Vector2 = game.sim.hazards[0].position
+	var second: Vector2 = game.sim.hazards[1].position
+	game.sim.position = first + Vector2.DOWN * 70.0
+	game.sim.tick_hazards(DT)
+	game.refresh(0.0)
+	expect(game.hud.hazard_hint.visible and game.hud.hazard_hint_label.text == T.HAZARD_HINTS[T.Hazard.MAGNET]
+		and game.art.drain_pull.visible, "the first magnetic encounter explains and shows its pull")
+	var pops := [0]
+	game.sim.hazard_spin_loss.connect(func(_point: Vector2) -> void: pops[0] += 1)
+	game.sim.position = first
+	game.sim.tick_hazards(DT)
+	game.sim.tick_hazards(DT)
+	expect(pops[0] == 1, "continuous magnetic spin loss emits just one pop")
+	game.sim.position = second
+	game.sim.tick_hazards(DT)
+	game.refresh(T.HAZARD_HINT_TIME)
+	expect((not game.hud.hazard_hint.visible or game.hud.hazard_hint_label.text != T.HAZARD_HINTS[T.Hazard.MAGNET])
+		and pops[0] == 2,
+		"a second drain still signals spin loss while its first-encounter label stays seen")
+	game.free()
 
 func test_life_feedback() -> void:
 	var game := Main.instantiate()

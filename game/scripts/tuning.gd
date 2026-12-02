@@ -309,6 +309,15 @@ const VENT_CYCLE := 4.0
 const VENT_WARNING := 2.4
 const VENT_ERUPTION := 3.2
 const HAZARD_RADIUS := [26.0, 54.0, 68.0, 46.0]
+const HAZARD_HINTS := [
+	"BUMPER: BOUNCES YOU AWAY",
+	"OIL: SLIDE FAST OR LOSE SPIN",
+	"DRAIN: PULLS YOU IN, EATS SPIN",
+	"VENT: ERUPTIONS COST SPIN",
+]
+const HAZARD_HINT_TIME := 2.8
+const HAZARD_HINT_MARGIN := 24.0
+const OPENING_OIL_HINT_TIME := 2.0
 const HAZARD_SIZE := [60.0, 120.0, 144.0, 100.0]
 # Kind, polar angle in degrees, distance from center, vent offset in seconds.
 const HAZARD_LAYOUT := [

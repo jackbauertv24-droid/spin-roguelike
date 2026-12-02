@@ -5,6 +5,7 @@ const Enemy := preload("res://scripts/enemy.gd")
 const Projectile := preload("res://scripts/projectile.gd")
 const NO_WEAPON := -1
 
+signal hazard_spin_loss(point: Vector2)
 signal boss_popup(message: String, point: Vector2)
 
 signal impact(point: Vector2)
@@ -147,7 +148,7 @@ func start_bowl() -> void:
 	hazards.clear()
 	for entry in T.HAZARD_LAYOUT[wave]:
 		hazards.append({"kind": entry[0], "position": T.CENTER + Vector2.from_angle(deg_to_rad(entry[1])) * entry[2],
-			"offset": entry[3], "pulse": 0.0, "erupting": false})
+			"offset": entry[3], "pulse": 0.0, "erupting": false, "pulling": false, "draining": false})
 	schedule_wave()
 	for index in T.INITIAL_POTS:
 		var point := T.CENTER + Vector2.UP.rotated(TAU * index / T.INITIAL_POTS) * T.INITIAL_RING
@@ -1215,13 +1216,14 @@ func tick_hazards(dt: float) -> void:
 					ricochet.emit(hit_point)
 					hazard.pulse = T.PILLAR_PULSE_TIME
 			T.Hazard.OIL:
-				if distance <= radius + T.OIL_RADIUS_SHARE * T.PLAYER_RADIUS and velocity.length_squared() < T.OIL_STICKY_SPEED * T.OIL_STICKY_SPEED:
-					change_rpm(-T.OIL_SPIN_LOSS * core_loss_mult() * dt)
+				var sticky := distance <= radius + T.OIL_RADIUS_SHARE * T.PLAYER_RADIUS and velocity.length_squared() < T.OIL_STICKY_SPEED * T.OIL_STICKY_SPEED
+				apply_floor_drain(hazard, T.OIL_SPIN_LOSS * dt if sticky else 0.0)
 			T.Hazard.MAGNET:
-				if distance > T.MAGNET_DEAD_ZONE and distance < radius + T.PLAYER_RADIUS:
+				hazard.pulling = distance > T.MAGNET_DEAD_ZONE and distance < radius + T.PLAYER_RADIUS
+				if hazard.pulling:
 					velocity -= outward * T.MAGNET_PLAYER_PULL * dt
-				if distance < T.MAGNET_CORE + 0.5 * T.PLAYER_RADIUS:
-					change_rpm(-T.MAGNET_SPIN_LOSS * core_loss_mult() * dt)
+				var in_core := distance < T.MAGNET_CORE + 0.5 * T.PLAYER_RADIUS
+				apply_floor_drain(hazard, T.MAGNET_SPIN_LOSS * dt if in_core else 0.0)
 			T.Hazard.VENT:
 				var eruption := vent_phase(hazard) >= T.VENT_ERUPTION
 				if eruption and not hazard.erupting:
@@ -1240,6 +1242,15 @@ func tick_hazards(dt: float) -> void:
 			if not enemies.has(enemy) or enemy.spawning():
 				continue
 			tick_enemy_hazard(enemy, hazard, point, radius, dt)
+
+func apply_floor_drain(hazard: Dictionary, loss: float) -> void:
+	var before := rpm
+	if loss > 0.0:
+		change_rpm(-loss * core_loss_mult())
+	var draining := rpm < before
+	if draining and not hazard.get("draining", false):
+		hazard_spin_loss.emit(position)
+	hazard.draining = draining
 
 func tick_enemy_hazard(enemy: Enemy, hazard: Dictionary, point: Vector2, radius: float, dt: float) -> void:
 	var distance := enemy.position.distance_to(point)

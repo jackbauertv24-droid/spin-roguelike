@@ -91,3 +91,5 @@ T33 covers the HUD, arena cues, onboarding, first-run assist, end copy and scree
    | Which piece do you control? | The north pot in brackets / The top inside the ring labelled YOU / Any piece you drag from | The top inside the ring labelled YOU |
    | What does the large number above the bottom bar measure? | Score / Seconds until the boss / Remaining life measured in RPM | Remaining life measured in RPM |
    | Where should the launch path point? | Toward a live enemy such as the bracketed pot / Toward the timer / Toward the bottom bar | Toward a live enemy such as the bracketed pot |
+
+9. **Floor hazard clarity.** In a fresh Bowl 1 run, verify the first storyboard frame still shows the goal and `YOU`. Within two seconds or on approach, see `OIL: SLIDE FAST OR LOSE SPIN` beside the dark slick. On first approach in Bowl 3, see `DRAIN: PULLS YOU IN, EATS SPIN` beside the magnetic vortex. Look for an inward chevron while the drain pulls the top and a brief `-RPM` when spin loss begins. Bumpers and vents each show their own one-line explanation on first approach. Verify that repeat encounters, retries and a reload of saved progress keep each seen label hidden.

@@ -28,6 +28,10 @@ var speed_label: Label
 var overdrive_label: Label
 var launch_label: Label
 var parry_label: Label
+var hazard_hint: Panel
+var hazard_hint_label: Label
+var hazard_hint_point := Vector2.ZERO
+var hazard_hint_time := 0.0
 var play_hint: Panel
 var play_hint_icon: Sprite2D
 var play_hint_label: Label
@@ -140,6 +144,14 @@ func configure(stamp: String, art: Art) -> void:
 		T.STAMP_FONT, HORIZONTAL_ALIGNMENT_RIGHT)
 	version.modulate.a = T.STAMP_ALPHA
 
+	hazard_hint = Panel.new()
+	hazard_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hazard_hint.size = Vector2(384, 36)
+	hazard_hint.add_theme_stylebox_override("panel", style(Color("#181521ed"), CYAN, 8, 1))
+	add_child(hazard_hint)
+	hazard_hint_label = label(hazard_hint, "", Rect2(Vector2.ZERO, hazard_hint.size), 20, HORIZONTAL_ALIGNMENT_CENTER)
+	hazard_hint_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	hazard_hint.hide()
 	var combat_hint := make_hint_banner(self, T.HINT_PLAY_RECT, 20)
 	play_hint = combat_hint.panel
 	play_hint_icon = combat_hint.icon
@@ -246,6 +258,8 @@ func make_hint_banner(parent: Node, bounds: Rect2, font_size: int) -> Dictionary
 	return {"panel": panel, "icon": icon, "label": text_lbl}
 
 func reset(completed_hints := false, suppress_hints := false) -> void:
+	hazard_hint_time = 0.0
+	hazard_hint.hide()
 	low_spin_clock = 0.0
 	credited_gain = 0.0
 	gain_label.hide()
@@ -308,6 +322,34 @@ func sync_life(dt: float) -> void:
 		gain_label.text = "+%d RPM" % roundi(credited_gain)
 		gain_label.position = gain_origin.lerp(destination, flight) - gain_label.size * 0.5
 		gain_elapsed += dt
+
+func sync_hazard_hint(sim: Sim, art: Art, dt: float, seen: Array) -> int:
+	if sim.phase != T.Phase.PLAY or hints_suppressed:
+		hazard_hint_time = 0.0
+		hazard_hint.hide()
+		return NO_TARGET
+	hazard_hint_time = maxf(0.0, hazard_hint_time - dt)
+	var shown := NO_TARGET
+	if hazard_hint_time == 0.0:
+		for hazard in sim.hazards:
+			var kind: int = hazard.kind
+			if seen.has(kind):
+				continue
+			var reach: float = T.HAZARD_RADIUS[kind] + T.PLAYER_RADIUS + T.HAZARD_HINT_MARGIN
+			var nearby := sim.position.distance_to(hazard.position) <= reach
+			var opening_oil := kind == T.Hazard.OIL and sim.wave == 0 and not sim.boss_active and sim.sim_time >= T.OPENING_OIL_HINT_TIME
+			if nearby or opening_oil:
+				shown = kind
+				hazard_hint_time = T.HAZARD_HINT_TIME
+				hazard_hint_point = hazard.position + Vector2.DOWN * (T.HAZARD_SIZE[kind] * 0.5 + 4.0)
+				hazard_hint_label.text = T.HAZARD_HINTS[kind]
+				break
+	hazard_hint.visible = hazard_hint_time > 0.0
+	if hazard_hint.visible:
+		var point := art.to_global(hazard_hint_point + art.dynamic.position)
+		hazard_hint.position = Vector2(clampf(point.x - hazard_hint.size.x * 0.5, 8.0,
+			T.CENTER.x * 2.0 - hazard_hint.size.x - 8.0), point.y)
+	return shown
 
 func sync(sim: Sim, dt: float, guard: float, art: Art) -> void:
 	var remaining := maxi(0, T.WAVE_TIME - int(sim.stage_ticks / float(T.HZ)))
